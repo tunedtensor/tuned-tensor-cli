@@ -744,12 +744,14 @@ export function createTunedTensorTools(
             configured_download: { tool: "prepare_download", arguments: { kind: "dataset", spec_path: current.displayPath },
               note: "Use the saved file mapping. Omit source. Dry-runs never download." },
           } : {}),
-          ...(split ? { inline_data_split: {
+          ...(split && inline ? { inline_data_split: {
             method: "deterministic_holdout",
             training_examples: split.train.length,
             heldout_examples: split.holdout.length,
-            real_training_minimum_examples: 2,
-            note: "Inline adapter data is split automatically. A small held-out set is not evidence of model quality.",
+            total_examples: inline.length,
+            minimum_total_examples_before_split: 2,
+            meets_minimum_count: inline.length >= 2,
+            note: "The minimum applies to the total before splitting. A small held-out set is not evidence of model quality.",
           } } : {}),
         };
       },

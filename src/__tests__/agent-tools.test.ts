@@ -38,6 +38,7 @@ describe("Tuned Tensor agent tools", () => {
       const result = await tool("get_local_spec", api, root).execute("inspect", {});
       expect(result.details).toMatchObject({ inline_data_split: {
         method: "deterministic_holdout", training_examples: training, heldout_examples: heldout,
+        total_examples: count, minimum_total_examples_before_split: 2, meets_minimum_count: true,
       } });
       expect(api.propose).not.toHaveBeenCalled();
     } finally { rmSync(root, { recursive: true, force: true }); }
