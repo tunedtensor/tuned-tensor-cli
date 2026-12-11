@@ -4,8 +4,8 @@ import { assessLocalDataset, inspectDatasetFile, prepareDatasetSplit } from "./l
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { Type, type Static, type TSchema } from "typebox";
-import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { Type, type TSchema } from "typebox";
+import type { AgentTool, AgentToolParams } from "@earendil-works/pi-agent-core";
 import type { AgentAction } from "./agent-client.js";
 import {
   canonicalFoundationPipeline,
@@ -427,7 +427,7 @@ function define<T extends TSchema>(
   label: string,
   description: string,
   parameters: T,
-  execute: (params: Static<T>, signal?: AbortSignal) => Promise<unknown>,
+  execute: (params: AgentToolParams<T>, signal?: AbortSignal) => Promise<unknown>,
 ): AgentTool<T, unknown> {
   return {
     name,

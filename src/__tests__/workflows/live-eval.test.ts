@@ -1,3 +1,4 @@
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -308,13 +309,10 @@ describe("live agent workflow grading", () => {
       // more after the aborted batch; no second provider request is needed.
       if (options?.signal?.aborted) throw new Error("Aborted before provider request");
       if (streamSimple.mock.calls.length > 1) throw new Error("Unexpected un-aborted continuation");
-      return {
-        async *[Symbol.asyncIterator]() {
-          yield { type: "start", partial: message };
-          yield { type: "done", reason: "toolUse", message };
-        },
-        result: async () => message,
-      };
+      const stream = createAssistantMessageEventStream();
+      stream.push({ type: "start", partial: message });
+      stream.push({ type: "done", reason: "toolUse", message });
+      return stream;
     });
     try {
       const client = createLocalAgentClient({

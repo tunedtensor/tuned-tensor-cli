@@ -1,5 +1,6 @@
 import {
   persistProviderApiKey,
+  thinkingLevels,
   resolveAgentModel,
   resolveAgentModelDefinition,
   unknownAgentProviderMessage,
@@ -71,8 +72,8 @@ export interface AgentModelSummary {
 export interface SetAgentModelOptions {
   thinking?: AgentThinkingLevel;
   /**
-   * When true (the default for quick switching), a model that cannot reason
-   * falls back to thinking "off". When false, an incompatible thinking level
+   * When true (the default for quick switching), Pi selects the nearest
+   * supported level. When false, an incompatible thinking level
    * raises an error instead.
    */
   adjustThinking?: boolean;
@@ -162,7 +163,7 @@ export function listAgentModels(
       id: model.id,
       name: model.name ?? model.id,
       authenticated: runtime.hasConfiguredAuth(model.provider),
-      thinking: model.reasoning !== false,
+      thinking: thinkingLevels(model).some(level => level !== "off"),
     }));
 
   const query = options.query?.trim().toLowerCase();
@@ -224,7 +225,7 @@ export function describeAgentModel(
     modelName: resolved.model.name,
     thinking: selection.thinking,
     authenticated: runtime.hasConfiguredAuth(selection.provider),
-    supportsThinking: resolved.model.reasoning !== false,
+    supportsThinking: thinkingLevels(resolved.model).some(level => level !== "off"),
   };
 }
 
@@ -263,33 +264,10 @@ export function setAgentModel(
     );
   }
 
-  const adjust = options.adjustThinking ?? true;
-  if (!adjust) {
-    const selection: AgentSelection = {
-      provider,
-      model,
-      thinking: requestedThinking,
-    };
-    resolveAgentModel(runtime, selection);
-    updateConfig({ agent: selection });
-    return { selection, adjustedThinking: false };
-  }
-
-  const definition = resolveAgentModelDefinition(runtime, {
-    provider,
-    model,
-    thinking: "off",
-  });
-  const supportsThinking = definition.model.reasoning !== false;
-  const effectiveThinking: AgentThinkingLevel = supportsThinking
-    ? requestedThinking
-    : "off";
-  const selection: AgentSelection = {
-    provider,
-    model,
-    thinking: effectiveThinking,
-  };
+  const requested = { provider, model, thinking: requestedThinking };
+  const { thinking } = resolveAgentModelDefinition(runtime, requested, options.adjustThinking ?? true);
+  const selection = { provider, model, thinking };
   resolveAgentModel(runtime, selection);
   updateConfig({ agent: selection });
-  return { selection, adjustedThinking: effectiveThinking !== requestedThinking };
+  return { selection, adjustedThinking: thinking !== requestedThinking };
 }

@@ -939,7 +939,7 @@ export class TunedTensorShellSession {
         const result = setAgentModel(runtime, this.env, provider, model);
         await this.refreshContext();
         const note = result.adjustedThinking
-          ? " — thinking set to off for this model"
+          ? ` — thinking set to ${result.selection.thinking} for this model`
           : "";
         this.io.write(
           `${successMark()} Agent model: ${result.selection.provider}/${result.selection.model} (thinking ${result.selection.thinking})${note}.\n`,
