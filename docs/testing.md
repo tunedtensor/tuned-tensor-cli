@@ -110,11 +110,12 @@ npm run --silent eval:agent > agent-eval.jsonl # Save JSON lines without npm's b
 ```
 
 The runner uses TT's configured provider, model, and thinking level, including
-the usual environment overrides. Configure these with `tt agent configure`
-and save that provider's credentials with `/login` first. Live calls may incur
-provider charges; they are deliberately excluded from `npm test` and CI's
-default gate. The runner uses the normal model-runtime initialization,
-including any provider credential refresh. For local inference see [local setup](agent.md#local-inference).
+the usual environment overrides. For [local inference](agent.md#local-inference),
+check `tt agent status` before running the scenarios. On slower machines,
+use `npm run eval:agent -- --timeout-seconds 300` to allow five minutes per case.
+Remote providers may charge for calls. The runner uses the normal credential
+store and refresh behavior. Live evaluation is opt-in and excluded from both
+`npm test` and the default CI checks.
 
 Eight synthetic cases cover spec review, a reviewed spec edit, an adapter preview, a foundation preview,
 an invalid spec, an honest handoff for report inspection and serving, a configured
