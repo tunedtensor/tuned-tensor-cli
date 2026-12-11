@@ -1,3 +1,5 @@
+import { getSupportedThinkingLevels, clampThinkingLevel, type ClientIdentity, type Api, type Model } from "@earendil-works/pi-ai";
+import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -11,16 +13,20 @@ export interface AgentProviderInfo {
   name?: string;
 }
 
-export interface AgentModelInfo {
-  id: string;
-  provider: string;
-  name?: string;
-  reasoning?: boolean;
-  contextWindow?: number;
-  maxTokens?: number;
+// Catalog-only callers and test doubles need just the public model metadata.
+// The production runtime returns Pi's full model, including provider settings.
+export type AgentModelInfo = Pick<Model<Api>, "id" | "provider"> & Partial<Model<Api>>;
+
+export const TT_IDENTITY = {
+  attribution: { name: "Tuned Tensor", url: "https://tunedtensor.com", categories: ["cli-agent"] },
+} satisfies ClientIdentity;
+
+export function thinkingLevels(model: AgentModelInfo) {
+  return getSupportedThinkingLevels(model as Model<Api>);
 }
 
 export interface AgentModelRuntime {
+  streamSimple?: StreamFn;
   getProviders(): readonly AgentProviderInfo[];
   getModels(provider?: string): readonly AgentModelInfo[];
   getModel(provider: string, model: string): AgentModelInfo | undefined;
@@ -121,6 +127,7 @@ export function resolveAgentModel(
 export function resolveAgentModelDefinition(
   runtime: AgentModelRuntime,
   selection: AgentSelection,
+  adjustThinking = false,
 ): ResolvedAgentModel {
   const provider = runtime.getProviders().find(
     (candidate) => candidate.id === selection.provider,
@@ -139,12 +146,14 @@ export function resolveAgentModelDefinition(
       `Unknown model "${selection.provider}/${selection.model}". Run \`tt agent models --provider ${selection.provider} --all\`.`,
     );
   }
-  if (selection.thinking !== "off" && model.reasoning === false) {
+  const levels = thinkingLevels(model);
+  const thinking = adjustThinking ? clampThinkingLevel(model as Model<Api>, selection.thinking) : selection.thinking;
+  if (!levels.includes(thinking)) {
     throw new Error(
-      `Model "${selection.provider}/${selection.model}" does not support thinking. Configure --thinking off.`,
+      `Model "${selection.provider}/${selection.model}" does not support thinking level ${thinking}. Supported levels: ${levels.join(", ")}.`,
     );
   }
-  return { model, thinking: selection.thinking };
+  return { model, thinking };
 }
 
 export function getAgentAuthPath(): string {
@@ -160,7 +169,6 @@ export async function createPiModelRuntime(): Promise<ModelRuntime & AgentModelR
   ensurePrivateDir(agentDir);
   const modelsPath = getAgentModelsPath();
   const authPath = getAgentAuthPath();
-  ensureOpenRouterAppHeaders(modelsPath);
   const runtime = await ModelRuntime.create({
     authPath,
     modelsPath,
@@ -193,20 +201,6 @@ export async function createPiModelRuntime(): Promise<ModelRuntime & AgentModelR
   });
 }
 
-/**
- * OpenRouter attributes requests to an app via HTTP-Referer and
- * X-OpenRouter-Title. Keep legacy X-Title for backwards compatibility. tt
- * composes provider-level `headers` from models.json over Pi's built-in
- * OpenRouter attribution, so we merge ours in (preserving any existing user
- * config) before the runtime loads.
- */
-const OPENROUTER_APP_HEADERS: Record<string, string> = {
-  "HTTP-Referer": "https://tunedtensor.com",
-  "X-OpenRouter-Title": "Tuned Tensor",
-  "X-OpenRouter-Categories": "cli-agent",
-  "X-Title": "Tuned Tensor",
-};
-
 function ensurePrivateDir(dir: string): void {
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -216,39 +210,4 @@ function writePrivateJson(path: string, value: unknown): void {
   ensurePrivateDir(dirname(path));
   writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   chmodSync(path, 0o600);
-}
-
-function ensureOpenRouterAppHeaders(modelsPath: string): void {
-  let config: Record<string, unknown> = {};
-  if (existsSync(modelsPath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(modelsPath, "utf-8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        config = parsed as Record<string, unknown>;
-      }
-    } catch {
-      // Never clobber an unparseable user file.
-      return;
-    }
-  }
-  const before = JSON.stringify(config);
-
-  const asRecord = (value: unknown): Record<string, unknown> | undefined =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? (value as Record<string, unknown>)
-      : undefined;
-  const empty = (): Record<string, unknown> => ({});
-  const providers = asRecord(config.providers) ?? (config.providers = empty());
-  const openrouter = asRecord(providers.openrouter) ?? (providers.openrouter = empty());
-  const headers = asRecord(openrouter.headers) ?? (openrouter.headers = empty());
-  const attributionNames = new Set(
-    Object.keys(OPENROUTER_APP_HEADERS).map((name) => name.toLowerCase()),
-  );
-  for (const name of Object.keys(headers)) {
-    if (attributionNames.has(name.toLowerCase())) delete headers[name];
-  }
-  Object.assign(headers, OPENROUTER_APP_HEADERS);
-
-  if (JSON.stringify(config) === before) return;
-  writePrivateJson(modelsPath, config);
 }

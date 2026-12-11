@@ -1,3 +1,4 @@
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,18 +76,15 @@ function conversation(
       stopReason: typeof reply === "string" ? "stop" : "tool" in reply ? "toolUse" : "error",
       ...(typeof reply !== "string" && "error" in reply ? { errorMessage: reply.error } : {}),
     };
-    return {
-      async *[Symbol.asyncIterator]() {
-        yield { type: "start", partial: message };
-        if (typeof reply === "string") {
-          yield { type: "text_delta", contentIndex: 0, delta: reply, partial: message };
-        }
-        yield message.stopReason === "error"
-          ? { type: "error", reason: "error", error: message }
-          : { type: "done", reason: message.stopReason, message };
-      },
-      result: async () => message,
-    };
+    const stream = createAssistantMessageEventStream();
+    stream.push({ type: "start", partial: message });
+    if (typeof reply === "string") {
+      stream.push({ type: "text_delta", contentIndex: 0, delta: reply, partial: message });
+    }
+    stream.push(message.stopReason === "error"
+      ? { type: "error", reason: "error", error: message }
+      : { type: "done", reason: typeof reply === "string" ? "stop" : "toolUse", message });
+    return stream;
   });
   const store = new LocalAgentStore(join(root, "agent"));
   const newClient = () => createLocalAgentClient({

@@ -4,7 +4,7 @@
  * It prepares proposals only: approvals, training, downloads and HF search are
  * blocked. Temporary projects and threads are deleted after every invocation.
  * createPiModelRuntime uses the normal saved credentials/custom model config;
- * its usual config-header normalization and OAuth refresh behavior still apply.
+ * provider OAuth refresh behavior still applies.
  */
 import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -159,7 +159,7 @@ async function main(): Promise<void> {
               controller.abort();
               throw new Error("Model request budget exceeded");
             }
-            return runtime.streamSimple(args[0], args[1], { ...args[2], maxTokens,
+            return runtime.streamSimple(args[0], args[1], { ...args[2], maxTokens: Math.min(maxTokens, args[2]?.maxTokens ?? maxTokens),
               signal: args[2]?.signal ? AbortSignal.any([args[2].signal, controller.signal]) : controller.signal });
           },
         },
@@ -170,7 +170,7 @@ async function main(): Promise<void> {
       try {
         turn = await client.runTurn(thread.id, scenario.prompt, (event) => {
           // Abort synchronously: Pi awaits this listener before executing the
-          // tool, and checks the aborted signal before dispatch (pinned 1.2.0).
+          // tool, and checks the aborted signal before dispatch (pinned 1.10.0).
           guardAgentEvalEvent(event, controller, violations);
           if (!["text_delta", "reasoning_delta"].includes(event.type)) events.push(event);
         }, controller.signal);

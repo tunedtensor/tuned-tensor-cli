@@ -1,9 +1,12 @@
+import { getAttributionHeaders } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   createPiModelRuntime,
+  TT_IDENTITY,
+  resolveAgentModelDefinition,
   getAgentAuthPath,
   getAgentModelsPath,
   persistProviderApiKey,
@@ -116,7 +119,7 @@ describe("local agent model resolution", () => {
     try {
       await createPiModelRuntime();
       expect(getAgentModelsPath()).toBe(ttModelsPath(xdg));
-      expect(existsSync(ttModelsPath(xdg))).toBe(true);
+      expect(existsSync(ttModelsPath(xdg))).toBe(false);
       expect(readdirSync(piDir)).toEqual([]);
     } finally {
       rmSync(xdg, { recursive: true, force: true });
@@ -124,23 +127,19 @@ describe("local agent model resolution", () => {
     }
   });
 
-  it("adds OpenRouter app attribution headers to models.json", async () => {
-    const xdg = isolatedConfigHome();
-    try {
-      await createPiModelRuntime();
-      const modelsJson = JSON.parse(readFileSync(ttModelsPath(xdg), "utf-8"));
-      expect(modelsJson.providers.openrouter.headers).toEqual({
-        "HTTP-Referer": "https://tunedtensor.com",
-        "X-OpenRouter-Title": "Tuned Tensor",
-        "X-OpenRouter-Categories": "cli-agent",
-        "X-Title": "Tuned Tensor",
-      });
-    } finally {
-      rmSync(xdg, { recursive: true, force: true });
-    }
+  it("uses Pi attribution without creating a provider configuration", () => {
+    expect(getAttributionHeaders({ provider: "openrouter", baseUrl: "https://openrouter.ai/api/v1" }, TT_IDENTITY))
+      .toEqual({ "HTTP-Referer": "https://tunedtensor.com", "X-OpenRouter-Title": "Tuned Tensor", "X-OpenRouter-Categories": "cli-agent" });
   });
 
-  it("preserves existing models.json config when adding OpenRouter headers", async () => {
+  it("respects unavailable thinking levels even for reasoning models", () => {
+    const rt = runtime({ getModel: () => ({ ...model, thinkingLevelMap: { off: null, minimal: null, medium: null } }) });
+    const selection = { provider: model.provider, model: model.id, thinking: "off" as const };
+    expect(() => resolveAgentModel(rt, selection)).toThrow(/Supported levels: low, high/);
+    expect(resolveAgentModelDefinition(rt, selection, true).thinking).toBe("low");
+  });
+
+  it("preserves existing models.json including custom OpenRouter headers", async () => {
     const xdg = isolatedConfigHome();
     try {
       const modelsPath = writeTtModels(
@@ -160,15 +159,10 @@ describe("local agent model resolution", () => {
           },
         }),
       );
+      const before = readFileSync(modelsPath, "utf-8");
       const runtime = await createPiModelRuntime();
-      const modelsJson = JSON.parse(readFileSync(modelsPath, "utf-8"));
-      expect(modelsJson.providers.openrouter.headers).toEqual({
-        "X-Custom": "keep-me",
-        "HTTP-Referer": "https://tunedtensor.com",
-        "X-OpenRouter-Title": "Tuned Tensor",
-        "X-OpenRouter-Categories": "cli-agent",
-        "X-Title": "Tuned Tensor",
-      });
+      expect(readFileSync(modelsPath, "utf-8")).toBe(before);
+      const modelsJson = JSON.parse(before);
       const openRouterModel = runtime.getModels("openrouter")[0];
       expect(openRouterModel).toBeDefined();
       await runtime.setRuntimeApiKey("openrouter", "synthetic-test-key");

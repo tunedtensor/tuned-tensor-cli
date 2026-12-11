@@ -77,7 +77,7 @@ export interface CliRuntime {
   } | null>;
   startShell?: typeof startInteractiveShell;
   agentClient?: AgentConversationClient;
-  modelRuntime?: AgentModelRuntime & { streamSimple?: (...args: any[]) => any };
+  modelRuntime?: AgentModelRuntime;
   createPiAgent?: (options: LocalPiAgentOptions) => LocalPiAgent;
   agentStore?: LocalAgentStore;
   agentToolApi?: AgentToolApi;
@@ -87,7 +87,7 @@ async function createDefaultAgentClient(
   runtime: CliRuntime,
   env: NodeJS.ProcessEnv,
   workspaceRoot: string,
-  getModelRuntime: () => Promise<AgentModelRuntime & { streamSimple?: (...args: any[]) => any }>,
+  getModelRuntime: () => Promise<AgentModelRuntime>,
 ): Promise<AgentConversationClient> {
   const selection = getAgentSelection(env);
   if (!selection) {
@@ -129,9 +129,9 @@ async function createDefaultAgentClient(
 function createModelRuntimeGetter(
   runtime: CliRuntime,
   getEnvironment: () => NodeJS.ProcessEnv = () => runtime.env ?? process.env,
-): () => Promise<AgentModelRuntime & { streamSimple?: (...args: any[]) => any }> {
+): () => Promise<AgentModelRuntime> {
   const injected = runtime.modelRuntime;
-  let promise: Promise<AgentModelRuntime & { streamSimple?: (...args: any[]) => any }> | undefined;
+  let promise: Promise<AgentModelRuntime> | undefined;
   let builtFingerprint: string | undefined;
   return async () => {
     if (injected) return injected;
@@ -155,7 +155,7 @@ function createLazyDefaultAgentClient(
   runtime: CliRuntime,
   env: NodeJS.ProcessEnv,
   workspaceRoot: string,
-  getModelRuntime: () => Promise<AgentModelRuntime & { streamSimple?: (...args: any[]) => any }>,
+  getModelRuntime: () => Promise<AgentModelRuntime>,
 ): AgentConversationClient {
   let pending: Promise<AgentConversationClient> | undefined;
   let builtFingerprint: string | undefined;

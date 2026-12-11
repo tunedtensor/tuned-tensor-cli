@@ -1,7 +1,7 @@
 import { AgentLocalServer } from "./agent-local-server.js";
 import { randomUUID } from "node:crypto";
 import { createConversationContext, type ConversationSummary } from "./agent-context.js";
-import { Agent, type AgentTool } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentTool, type AgentEvent, type AgentMessage, type StreamFn } from "@earendil-works/pi-agent-core";
 import type {
   AgentAction,
   AgentConversationClient,
@@ -15,7 +15,7 @@ import {
   rejectPreparedAction,
 } from "./agent-approval.js";
 import type { AgentModelInfo, AgentModelRuntime } from "./agent-model.js";
-import { resolveAgentModel } from "./agent-model.js";
+import { resolveAgentModel, TT_IDENTITY } from "./agent-model.js";
 import type { AgentSelection } from "./config.js";
 import { createTunedTensorTools, type AgentToolApi } from "./agent-tools.js";
 import { approvedResultsNote, approvedResultForModel } from "./agent-results.js";
@@ -89,7 +89,7 @@ export interface LocalPiAgentOptions {
   systemPrompt: string;
   messages: unknown[];
   tools: AgentTool[];
-  streamSimple?: (...args: any[]) => any;
+  streamSimple?: StreamFn;
   onContextTrim?: () => void;
   summary?: ConversationSummary;
   onSummarizing?: (waiting?: boolean) => void;
@@ -98,7 +98,7 @@ export interface LocalPiAgentOptions {
 
 export interface LocalPiAgent {
   state: { messages: unknown[] };
-  subscribe(listener: (event: any) => void | Promise<void>): () => void;
+  subscribe(listener: (event: AgentEvent) => void | Promise<void>): () => void;
   prompt(prompt: string): Promise<void>;
   abort(): void;
 }
@@ -108,9 +108,7 @@ export interface LocalAgentClientOptions {
   store: LocalAgentStore;
   workspaceRoot: string;
   selection: AgentSelection;
-  modelRuntime: AgentModelRuntime & {
-    streamSimple?: (...args: any[]) => any;
-  };
+  modelRuntime: AgentModelRuntime;
   /** Optional hook observing each prepared proposal before it is stored. */
   toolApi?: AgentToolApi;
   runPipelineCommand?: LocalPipelineCommandRunner;
@@ -123,24 +121,28 @@ function defaultAgent(options: LocalPiAgentOptions): LocalPiAgent {
   if (!options.streamSimple) {
     throw new Error("The configured model runtime cannot stream this model.");
   }
+  const model = options.model as Parameters<StreamFn>[0];
+  const stream = options.streamSimple;
   let calls = 0;
   return new Agent({
     initialState: {
       systemPrompt: options.systemPrompt,
-      model: options.model as never,
+      model,
       thinkingLevel: options.thinking,
-      messages: options.messages as never[],
+      messages: options.messages as AgentMessage[],
       tools: options.tools,
     },
-    streamFn: options.streamSimple as never,
+    identity: TT_IDENTITY,
+    streamFn: stream,
     toolExecution: "sequential",
     transformContext: createConversationContext({
       contextWindow: options.model.contextWindow ?? 32_768,
       maxTokens: options.model.maxTokens ?? 4096,
       tools: options.tools,
       onTrim: options.onContextTrim,
-      model: options.model as never,
-      stream: options.streamSimple as never,
+      model,
+      stream: (model, context, args) => stream(model, context, { ...args, identity: TT_IDENTITY,
+        maxTokens: Math.min(2560, model.maxTokens) }),
       summary: options.summary,
       onSummarizing: options.onSummarizing ?? (() => {}),
       onSummary: options.onSummary ?? (async () => {}),
@@ -151,7 +153,7 @@ function defaultAgent(options: LocalPiAgentOptions): LocalPiAgent {
         ? { block: true, terminate: true, reason: `Maximum of ${MAX_TOOL_CALLS_PER_TURN} tool calls reached for this turn.` }
         : undefined;
     },
-  }) as unknown as LocalPiAgent;
+  });
 }
 
 function actionFrom(value: unknown): AgentAction | undefined {
@@ -329,8 +331,8 @@ export function createLocalAgentClient(options: LocalAgentClientOptions): AgentC
             status: event.isError ? "error" : "success",
             ...(error ? { error: options.store.redact(error) } : {}),
           } });
-        } else if (event.type === "turn_end" && event.message?.stopReason === "length"
-          && !event.message.content?.some((part: { type: string }) => part.type === "toolCall")) {
+        } else if (event.type === "turn_end" && event.message.role === "assistant" && event.message.stopReason === "length"
+          && !event.message.content.some((part) => part.type === "toolCall")) {
           failure = "The model reached its response or context limit before completing this request. Please retry with a shorter request, or use /new to start a fresh conversation.";
           emit({ type: "error", payload: { message: failure } });
         } else if (
