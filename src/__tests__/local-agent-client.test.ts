@@ -78,11 +78,12 @@ describe("local agent conversation client", () => {
     const createAgent = vi.fn((options: LocalPiAgentOptions): LocalPiAgent => {
       created.push(options);
       const listeners: Array<(event: any) => void | Promise<void>> = [];
-      const state = { messages: [...options.messages] };
+      const state = { messages: [...options.messages] as unknown[] };
       return {
         state,
         subscribe(listener) { listeners.push(listener); return () => {}; },
         async prompt(prompt) {
+          if (typeof prompt !== "string") throw new Error("Unexpected outcome message");
           prompts.push(prompt);
           state.messages.push({ role: "user", content: prompt });
           if (prompt === "Length") {

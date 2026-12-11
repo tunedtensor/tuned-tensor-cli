@@ -16,6 +16,13 @@ interface ContextOptions {
   onTrim?: () => void;
 }
 
+// Pi leaves 4096 tokens for tokenizer variance. Do not reserve the entire
+// advertised output ceiling of a model that can spend its window on output.
+export function contextBudget({ contextWindow, maxTokens }: Pick<ContextOptions, "contextWindow" | "maxTokens">) {
+  const reply = Math.max(1, Math.min(maxTokens, 4096, Math.floor(contextWindow / 8)));
+  return { reply, input: Math.max(0, contextWindow - reply - 4096) };
+}
+
 function contextEstimator(messages: AgentMessage[], tools: AgentTool[]) {
   // Reserve for dense JSON/tool schemas; calibrate protocol overhead against
   // actual provider input usage without ever reducing the character estimate.
@@ -53,7 +60,7 @@ export function createConversationContext(options: ContextOptions & {
   let legacyUsageStart: number | undefined;
   return async (messages: AgentMessage[], signal?: AbortSignal): Promise<AgentMessage[]> => {
     const system = messages.filter((message) => message.role === "system");
-    const transcript = messages.filter((message) => message.role !== "system");
+    const transcript = messages.filter(message => message.role === "user" || message.role === "assistant" || message.role === "toolResult");
     // Older checkpoints lack a usage boundary. Ignore their retained counts
     // once, then allow new responses to calibrate the projected context.
     if (summary && summary.usageStart === undefined) legacyUsageStart ??= transcript.length;
@@ -63,10 +70,12 @@ export function createConversationContext(options: ContextOptions & {
           index + checkpoint.messageCount < (checkpoint.usageStart ?? legacyUsageStart ?? transcript.length)
             ? resetUsage([message])[0]! : message)]
       : messages;
-    const budget = Math.max(0, options.contextWindow - options.maxTokens - 4096);
+    const { input: budget } = contextBudget(options);
     let current = view();
-    // The budget already reserves the full reply plus 4K protocol headroom.
-    // A second 10% reserve made tool-heavy conversations compact prematurely.
+    const minimum = Math.ceil(contextEstimator(system, options.tools)(system)) + options.contextWindow - budget;
+    if (minimum >= options.contextWindow) {
+      throw new Error(`The agent instructions and tools require a context window larger than ${minimum} tokens. Choose a larger context in /model or models.json.`);
+    }
     if (contextEstimator(current, options.tools)(current) > budget) {
       // Cut only at user-turn boundaries, preserving recent exchanges and every
       // call/result in the current turn. A running tool exchange is never split.
@@ -82,17 +91,17 @@ export function createConversationContext(options: ContextOptions & {
         // Pi serializes public conversation text and bounds individual tool
         // results. Batch unusually long legacy histories into complete turns.
         const prefix = transcript.slice(start, cut);
-        const batches: AgentMessage[][] = [];
-        let batch: AgentMessage[] = [];
-        const inputBudget = Math.max(1, options.contextWindow - 12_288);
+        const batches: (typeof transcript)[] = [];
+        let batch: typeof transcript = [];
+        const inputBudget = Math.max(1, budget - 4096);
         for (let index = 0; index < prefix.length;) {
           let end = index + 1;
           while (end < prefix.length && prefix[end]!.role !== "user") end += 1;
           const turn = prefix.slice(index, end);
-          if (serializeConversation([...batch, ...turn] as never[]).length / 3 > inputBudget) {
+          if (serializeConversation([...batch, ...turn]).length / 3 > inputBudget) {
             if (batch.length) batches.push(batch);
             batch = [];
-            if (serializeConversation(turn as never[]).length / 3 > inputBudget) {
+            if (serializeConversation(turn).length / 3 > inputBudget) {
               throw new Error("An earlier request is too large to summarize safely. Use /new to start a fresh conversation.");
             }
           }
@@ -134,7 +143,7 @@ export function trimAgentContext(
   messages: AgentMessage[],
   options: ContextOptions,
 ): AgentMessage[] {
-  const budget = Math.max(0, options.contextWindow - options.maxTokens - 4096);
+  const { input: budget } = contextBudget(options);
   const size = contextEstimator(messages, options.tools);
   if (size(messages) <= budget) return messages;
 

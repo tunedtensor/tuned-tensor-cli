@@ -67,7 +67,9 @@ describe("agent downloads", () => {
         createAgent: (options) => ({
           state: { messages: [] }, subscribe: () => () => {}, abort: () => {},
           prompt: async (text) => {
-            prompts.push(text);
+            const content = typeof text === "string" ? text : text.content;
+            prompts.push(typeof content === "string" ? content :
+              content.map(part => part.type === "text" ? part.text : "").join(""));
             if (prompts.length === 1) await options.tools.find((tool) => tool.name === "prepare_download")!
               .execute("download", { kind, source: { repo, ...(kind === "dataset" ? { training: "train.jsonl" } : {}) } });
           },

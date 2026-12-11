@@ -88,7 +88,7 @@ describe("Tuned Tensor agent tools", () => {
         },
         preview: { spec_path: "./tunedtensor.json" },
       }));
-      expect(output.details).toMatchObject({ operation: "create_local_spec" });
+      expect(output.details).toEqual({ actionId: vi.mocked(api.propose).mock.calls[0]![0].id });
     } finally {
       rmSync(workspace, { recursive: true, force: true });
     }
@@ -117,9 +117,10 @@ describe("Tuned Tensor agent tools", () => {
       const validated = await tool("validate_pipeline", api).execute("pipeline-validate", { pipeline });
       expect(validated.details).toMatchObject({ valid: true });
 
-      await tool("prepare_pipeline_run", api, workspace).execute("pipeline-prepare", {
-        pipeline,
-      });
+      const preview = tool("prepare_pipeline_run", api, workspace);
+      expect(preview.parameters).toMatchObject({ additionalProperties: false });
+      expect(preview.parameters).not.toHaveProperty("properties.pipeline");
+      await preview.execute("pipeline-prepare", {});
       expect(api.propose).toHaveBeenCalledWith(expect.objectContaining({
         operation: "run_local_pipeline",
         arguments: expect.objectContaining({

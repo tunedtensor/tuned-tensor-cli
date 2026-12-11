@@ -1,16 +1,12 @@
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { conversation, type Reply } from "./scenarios/fixture.js";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TunedTensorAgentSession } from "../../agent.js";
 import { createHash } from "node:crypto";
 import { inspectLocalSpec, readSpecHistory } from "../../spec-workspace.js";
-import { LocalAgentStore } from "../../agent-store.js";
-import { createLocalAgentClient } from "../../local-agent-client.js";
 import type { LocalPipelineCommandRunner } from "../../local-pipeline-action.js";
 import { parquetWriteBuffer } from "hyparquet-writer";
 import { recordAssetDownload } from "../../local-runtime/assets.js";
@@ -19,11 +15,6 @@ import { createBackgroundRunStore } from "../../local-runtime/background-runs.js
 import { hostname } from "node:os";
 
 const execFileAsync = promisify(execFile);
-type Context = Parameters<StreamFn>[1];
-type Message = Awaited<ReturnType<Awaited<ReturnType<StreamFn>>["result"]>>;
-type ToolArgs = Extract<Message["content"][number], { type: "toolCall" }>["arguments"];
-type Reply = string | { tool: string; args: ToolArgs } | { error: string };
-
 const spec = {
   name: "Feedback labels",
   base_model: "Qwen/Qwen3.5-2B",
@@ -45,73 +36,6 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// Only the provider stream is scripted. Pi still validates arguments, executes
-// the real tools, feeds their results back to the model, and enforces its budget.
-function conversation(
-  replies: Reply[] | ((context: Context, call: number) => Reply),
-  runCommand?: LocalPipelineCommandRunner,
-  backgroundRuns?: BackgroundRunExecutor,
-) {
-  const contexts: Context[] = [];
-  const streamSimple = vi.fn((_model: unknown, context: Context) => {
-    const call = contexts.length;
-    contexts.push({ ...context, messages: structuredClone(context.messages) });
-    const reply = typeof replies === "function" ? replies(context, call) : replies[call];
-    if (reply === undefined) throw new Error(`Unexpected model call ${call + 1}`);
-    const message: Message = {
-      role: "assistant",
-      api: "openai-completions",
-      provider: "fixture",
-      model: "scripted",
-      timestamp: Date.now(),
-      usage: {
-        input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      content: typeof reply === "string"
-        ? [{ type: "text", text: reply }]
-        : "tool" in reply
-          ? [{ type: "toolCall", id: `call-${call}`, name: reply.tool, arguments: reply.args }]
-          : [],
-      stopReason: typeof reply === "string" ? "stop" : "tool" in reply ? "toolUse" : "error",
-      ...(typeof reply !== "string" && "error" in reply ? { errorMessage: reply.error } : {}),
-    };
-    const stream = createAssistantMessageEventStream();
-    stream.push({ type: "start", partial: message });
-    if (typeof reply === "string") {
-      stream.push({ type: "text_delta", contentIndex: 0, delta: reply, partial: message });
-    }
-    stream.push(message.stopReason === "error"
-      ? { type: "error", reason: "error", error: message }
-      : { type: "done", reason: typeof reply === "string" ? "stop" : "toolUse", message });
-    return stream;
-  });
-  const store = new LocalAgentStore(join(root, "agent"));
-  const newClient = () => createLocalAgentClient({
-    store,
-    workspaceRoot: root,
-    selection: { provider: "fixture", model: "scripted", thinking: "off" },
-    modelRuntime: {
-      getProviders: () => [{ id: "fixture" }],
-      getModels: () => [{ id: "scripted", provider: "fixture" }],
-      getModel: () => ({ id: "scripted", provider: "fixture" }),
-      hasConfiguredAuth: () => true,
-      streamSimple,
-    },
-    toolApi: { propose: async (action) => action },
-    runPipelineCommand: runCommand,
-    backgroundRuns,
-  });
-  const client = newClient();
-  const output: string[] = [];
-  const errors: string[] = [];
-  const newSession = () => new TunedTensorAgentSession({
-    client,
-    io: { write: (text) => output.push(text), writeError: (text) => errors.push(text), clear: () => {} },
-  });
-  return { client, newClient, store, session: newSession(), newSession, output, errors, contexts, streamSimple };
-}
-
 describe("conversation workflow contracts (scripted provider, real agent and tools)", () => {
   it("splits local data after approval, survives resume, and attaches the recorded files to a training preview", async () => {
     const source = JSON.stringify(spec, null, 2) + "\n";
@@ -122,7 +46,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
     })).join("\n") + "\n";
     writeFileSync(join(root, "data.jsonl"), data);
     const dataset = { training: "./split/training.jsonl", validation: "./split/validation.jsonl", format: "chat_jsonl" };
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "inspect_dataset_file", args: { file: "data.jsonl" } },
       { tool: "prepare_dataset_split", args: { file: "data.jsonl", output: "split", train: .8, validation: .2, test: 0, seed: "123", stratify_by: "metadata.category" } },
       "Review the 80/20 split with seed 123.",
@@ -165,7 +89,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
     writeFileSync(join(root, "tunedtensor.json"), source);
     const dataset = { huggingface: { repo, revision, columns: { input: "prompt", output: "completion" } },
       training: "data/train.parquet", test: "data/test.parquet" };
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "get_local_spec", args: {} },
       { tool: "list_local_datasets", args: {} },
       { tool: "inspect_local_dataset", args: { repo, revision, file: dataset.training } },
@@ -195,10 +119,10 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("reports a failed summary visibly and retains the conversation for retry", async () => {
-    const c = conversation([{ error: "Summary provider unavailable" }]);
+    const c = conversation(root, [{ error: "Summary provider unavailable" }]);
     const thread = await c.client.createThread();
     const state = await c.store.load(thread.id);
-    state.messages = [{ role: "user", content: "Past discussion. ".repeat(3000), timestamp: 1 }];
+    state.messages = [{ role: "user", content: "Past discussion. ".repeat(3600), timestamp: 1 }];
     await c.store.save(state);
     const errors: string[] = [];
     const result = await c.client.runTurn(thread.id, "Continue", (event) => {
@@ -212,7 +136,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("automatically summarizes long history, resumes it, and preserves pending approvals", async () => {
-    const c = conversation([
+    const c = conversation(root, [
       "Goal: Python coding agent. Muse is downloaded and verified. Never start training.",
       "Yes, Muse is already verified in cache.",
       "We are building a Python coding agent. Training remains unstarted.",
@@ -220,7 +144,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
     const thread = await c.client.createThread();
     const state = await c.store.load(thread.id);
     state.messages = [
-      { role: "user", content: "Python coding agent. Never train. " + "Past discussion. ".repeat(3000), timestamp: 1 },
+      { role: "user", content: "Python coding agent. Never train. " + "Past discussion. ".repeat(3600), timestamp: 1 },
       { role: "assistant", content: [{ type: "text", text: "Muse verified in cache." }], timestamp: 2 },
     ];
     state.actions = [{ id: "pending-spec", title: "Edit spec", summary: "Awaiting approval", risk: "low", status: "proposed" }];
@@ -238,6 +162,9 @@ describe("conversation workflow contracts (scripted provider, real agent and too
     expect(followup.status).toBe("completed");
     expect(c.streamSimple).toHaveBeenCalledTimes(3);
     expect(JSON.stringify(c.contexts[0])).toContain("context summarization assistant");
+    expect(c.streamSimple.mock.calls[0][2]).toMatchObject({
+      maxTokens: 2560, identity: { attribution: { name: "Tuned Tensor" } },
+    });
     expect(JSON.stringify(c.contexts[2])).toContain("Earlier conversation summary");
     expect(JSON.stringify(c.contexts[2])).not.toContain("Past discussion.");
     expect((await c.store.load(thread.id)).actions).toEqual(state.actions);
@@ -256,7 +183,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
       expect(JSON.parse(readFileSync(args[2]!, "utf8")).base_model).toBe(spec.base_model);
       return { exitCode: 0, signal: null };
     });
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_download", args: { kind } },
       "The download is ready for approval.",
     ], runner);
@@ -288,7 +215,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
       plans.push(JSON.parse(stdout));
       return { exitCode: 0, signal: null };
     });
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_create_local_spec", args: { spec } },
       "The project is ready for review. Use /approve to create it.",
       { tool: "prepare_pipeline_run", args: {} },
@@ -335,7 +262,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   it.each(["reject", "spec changed", "config changed"])("does not execute a prepared run after %s", async (reason) => {
     writeFileSync(join(root, "tunedtensor.json"), JSON.stringify(spec));
     const runCommand = vi.fn<LocalPipelineCommandRunner>();
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_pipeline_run", args: {} },
       "Ready for review.",
     ], runCommand);
@@ -357,7 +284,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   it("refuses a persisted proposal changed to request real training", async () => {
     writeFileSync(join(root, "tunedtensor.json"), JSON.stringify(spec));
     const runCommand = vi.fn<LocalPipelineCommandRunner>();
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_pipeline_run", args: {} }, "The dry-run is ready for review.",
     ], runCommand);
     await c.session.handleLine("Preview fine-tuning this project.");
@@ -375,7 +302,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   it("records a dry-run execution failure without claiming completion or retrying the action", async () => {
     writeFileSync(join(root, "tunedtensor.json"), JSON.stringify(spec));
     const runCommand = vi.fn<LocalPipelineCommandRunner>(async () => ({ exitCode: 1, signal: null }));
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_pipeline_run", args: {} }, "Ready for review.",
     ], runCommand);
     await c.session.handleLine("Fine-tune this project.");
@@ -389,7 +316,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("surfaces provider failure as a failed turn with no executable action", async () => {
-    const c = conversation([{ error: "Provider unavailable" }]);
+    const c = conversation(root, [{ error: "Provider unavailable" }]);
     const thread = await c.client.createThread();
     const errors: unknown[] = [];
     const result = await c.client.runTurn(thread.id, "Fine-tune this project.", (event) => {
@@ -402,7 +329,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("starts every turn from the current system prompt and stores only the conversation", async () => {
-    const c = conversation(["First answer.", "Second answer."]);
+    const c = conversation(root, ["First answer.", "Second answer."]);
     const thread = await c.client.createThread();
     await c.client.runTurn(thread.id, "Hello", () => {});
     const saved = await c.store.load(thread.id);
@@ -421,7 +348,7 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("drops hosted-account instructions and tools saved by older releases when a thread resumes", async () => {
-    const c = conversation(["First answer.", "Second answer."]);
+    const c = conversation(root, ["First answer.", "Second answer."]);
     const thread = await c.client.createThread();
     await c.client.runTurn(thread.id, "Hello", () => {});
     const initialSystem = c.contexts[0].messages.find((message) => message.role === "system")!;
@@ -450,15 +377,15 @@ describe("conversation workflow contracts (scripted provider, real agent and too
   });
 
   it("stops a model that repeatedly calls tools at the production turn budget", async () => {
-    const c = conversation(() => ({ tool: "describe_pipeline", args: { engine: "adapter" } }));
+    const c = conversation(root, () => ({ tool: "describe_pipeline", args: { engine: "adapter" } }));
     const thread = await c.client.createThread();
     const statuses: unknown[] = [];
     await c.client.runTurn(thread.id, "Explain the adapter workflow.", (event) => {
       if (event.type === "tool_result") statuses.push(event.payload.status);
     });
     expect(statuses.filter((status) => status === "success")).toHaveLength(12);
-    expect(statuses.at(-1)).toBe("error");
-    expect(c.streamSimple).toHaveBeenCalledTimes(13);
+    expect(statuses).toHaveLength(12);
+    expect(c.streamSimple).toHaveBeenCalledTimes(12);
     expect((await c.store.load(thread.id)).actions).toEqual([]);
   });
 });
@@ -479,7 +406,7 @@ describe("spec-centered conversation", () => {
       expect(args).toContain("--dry-run");
       return { exitCode: 0 };
     });
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "get_local_spec", args: {} },
       { tool: "prepare_update_local_spec", args: { expected_sha256: sha256, changes: { system_prompt: "Classify feedback. Do not add commentary.", evaluation: { inference: { maxNewTokens: 16 } } } } },
       "Review the proposed spec change before approving.",
@@ -504,7 +431,7 @@ describe("spec-centered conversation", () => {
 
   it.each(["reject", "stale"])("does not save an edit after %s", async reason => {
     const source = JSON.stringify(spec); writeFileSync(join(root, "tunedtensor.json"), source);
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_update_local_spec", args: { expected_sha256: createHash("sha256").update(source).digest("hex"), changes: { name: "Proposed name" } } },
       "Ready for review.",
     ]);
@@ -537,7 +464,7 @@ describe("background training runs (scripted provider, real agent and tools)", (
   it("refuses a real run until a dry-run of the same spec bytes completed", async () => {
     writeFileSync(join(root, "tunedtensor.json"), JSON.stringify(spec));
     const runs = executor();
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_background_run", args: { reason } }, "I need a dry-run first.",
     ], undefined, runs.value);
     await c.session.handleLine("Train it for real.");
@@ -556,11 +483,11 @@ describe("background training runs (scripted provider, real agent and tools)", (
       return { exitCode: 0 };
     });
     let backgroundId = "";
-    const c = conversation((_context, call) => [
+    const c = conversation(root, (_context, call) => [
       { tool: "prepare_pipeline_run", args: {} }, "Dry-run ready.",
       { tool: "prepare_background_run", args: { reason } }, "Ready to start.",
       { tool: "get_background_run", args: { id: backgroundId.slice(0, 8) } }, "It is running.",
-      "It finished.",
+      { error: "Provider offline" }, "It finished.",
     ][call] as Reply, runCommand, runs.value);
 
     await c.session.handleLine("Preview training.");
@@ -607,14 +534,16 @@ describe("background training runs (scripted provider, real agent and tools)", (
       run.outcome = { exit_code: 0, metrics: { comparison: { pass_rate_delta: 0.25 } } };
     });
     await c.session.handleLine("Anything new?");
-    expect(JSON.stringify(c.contexts[6]!.messages.at(-1))).toMatch(/Background run outcomes.*succeeded.*pass_rate_delta/);
+    expect((await runs.store.get(record!.id)).reported_at).toBeUndefined();
+    await c.session.handleLine("Try again");
+    expect(JSON.stringify(c.contexts[7]!.messages.at(-1))).toMatch(/Background run outcomes.*succeeded.*pass_rate_delta/);
     expect((await runs.store.get(record!.id)).reported_at).toBeDefined();
   });
 
   it("refuses to start when inference batching changed after the proposal", async () => {
     writeFileSync(join(root, "tunedtensor.json"), JSON.stringify(spec));
     const runs = executor();
-    const c = conversation([
+    const c = conversation(root, [
       { tool: "prepare_pipeline_run", args: {} }, "Dry-run ready.",
       { tool: "prepare_background_run", args: { reason } }, "Ready to start.",
     ], vi.fn<LocalPipelineCommandRunner>(async () => ({ exitCode: 0 })), runs.value);
@@ -641,7 +570,7 @@ describe("background training runs (scripted provider, real agent and tools)", (
     await runs.store.update(created.id, (run) => { run.status = "running"; run.process = { host: hostname(), supervisor_pid: process.pid }; });
     const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
     try {
-      const c = conversation([
+      const c = conversation(root, [
         { tool: "prepare_cancel_background_run", args: { id: created.id.slice(0, 8), reason: "Started on the wrong spec" } }, "Ready to stop it.",
       ], undefined, runs.value);
       await c.session.handleLine("Stop that run.");

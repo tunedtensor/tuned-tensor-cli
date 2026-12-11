@@ -11,6 +11,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { renameAtomicFile } from "./local-runtime/atomic-rename.js";
 import { join } from "node:path";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AgentAction, AgentThread } from "./agent-client.js";
 import type { ConversationSummary } from "./agent-context.js";
 
@@ -45,6 +46,28 @@ function assertThreadId(id: string): void {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+// Older threads may lack usage and timestamps. Validate the parts TT
+// reads on resume and allow Pi's additional provider-specific fields.
+export function isTranscriptMessage(value: unknown): value is AgentMessage {
+  if (!isRecord(value)) return false;
+  const { role, content } = value;
+  if (role === "system" || role === "user") {
+    if (typeof content === "string") return true;
+  } else if (role === "toolResult") {
+    if (typeof value.toolCallId !== "string" || typeof value.toolName !== "string") return false;
+  } else if (role !== "assistant") return false;
+  return Array.isArray(content) && content.every(part => {
+    if (!isRecord(part)) return false;
+    switch (part.type) {
+      case "text": return typeof part.text === "string";
+      case "image": return typeof part.data === "string";
+      case "thinking": return role === "assistant" && typeof part.thinking === "string";
+      case "toolCall": return role === "assistant" && typeof part.name === "string" && typeof part.id === "string";
+      default: return false;
+    }
+  });
 }
 
 function scrub(value: unknown, secrets: readonly string[]): unknown {
@@ -118,27 +141,42 @@ export class LocalAgentStore {
       action.status === "proposed" || action.status === "executing" || action.status === "outcome_unknown"
     );
     const terminal = state.actions.filter((action) => !active.includes(action));
-    const removedMessages = Math.max(0, state.messages.length - this.maxMessages);
-    const retainedMessages = state.messages.length - removedMessages;
-    const compact: StoredAgentThread = this.redact({
-      thread: state.thread,
-      messages: state.messages.slice(-this.maxMessages),
-      actions: [...active, ...terminal.slice(-Math.max(0, this.maxActions - active.length))],
-      ...(state.summary ? { summary: {
-        ...state.summary,
-        messageCount: Math.max(0, state.summary.messageCount - removedMessages),
-        ...(state.summary.usageStart !== undefined ? { usageStart: Math.min(retainedMessages,
-          Math.max(0, state.summary.usageStart - removedMessages)) } : {}),
-      } } : {}),
+    // Pi sends content to the model. Do not store a second, parsed copy of it.
+    const messages = state.messages.map(message => {
+      if (!isRecord(message) || message.role !== "toolResult") return message;
+      const { details, ...rest } = message;
+      return isRecord(details) && typeof details.actionId === "string"
+        ? { ...rest, details: { actionId: details.actionId } } : rest;
     });
-    let serialized = `${JSON.stringify(compact, null, 2)}\n`;
-    while (Buffer.byteLength(serialized) > this.maxThreadBytes && compact.messages.length > 0) {
-      compact.messages.shift();
-      if (compact.summary) {
-        compact.summary.messageCount = Math.max(0, compact.summary.messageCount - 1);
-        if (compact.summary.usageStart !== undefined) compact.summary.usageStart = Math.max(0, compact.summary.usageStart - 1);
+    const compact: StoredAgentThread = this.redact({
+      thread: state.thread, messages,
+      actions: [...active, ...terminal.slice(Math.max(0, state.actions.length - this.maxActions))],
+      ...(state.summary ? { summary: state.summary } : {}),
+    });
+    const serialize = () => JSON.stringify(compact, null, 2) + "\n";
+    let serialized = serialize();
+    while (compact.messages.length > this.maxMessages || Buffer.byteLength(serialized) > this.maxThreadBytes) {
+      if (!compact.messages.length) break;
+      // Drop complete turns. If only the latest turn remains, omit its tool
+      // exchanges together, preserving the user's request and plain replies.
+      const next = compact.messages.findIndex((m, i) => i > 0 && isRecord(m) && m.role === "user");
+      const keep = compact.messages.map((message, index) => {
+        if (next > 0) return index >= next;
+        if (!isRecord(message)) return false;
+        if (message.role === "user") return true;
+        return message.role === "assistant" && Array.isArray(message.content)
+          && !message.content.some(part => isRecord(part) && part.type === "toolCall");
+      });
+      if (keep.every(Boolean)) {
+        throw new Error("The latest request and reply exceed the local storage quota. Use a smaller request or /new.");
       }
-      serialized = `${JSON.stringify(compact, null, 2)}\n`;
+      if (compact.summary) {
+        const retained = (end: number) => keep.slice(0, end).filter(Boolean).length;
+        compact.summary.messageCount = retained(compact.summary.messageCount);
+        if (compact.summary.usageStart !== undefined) compact.summary.usageStart = retained(compact.summary.usageStart);
+      }
+      compact.messages = compact.messages.filter((_, i) => keep[i]);
+      serialized = serialize();
     }
     if (Buffer.byteLength(serialized) > this.maxThreadBytes) {
       throw new Error("Local agent state exceeds its bounded storage quota.");
@@ -178,7 +216,8 @@ export class LocalAgentStore {
           protectedNames.add(name);
         }
       } catch {
-        // Corrupt files are not safety records and remain eligible for pruning.
+        // A damaged transcript may still contain outstanding approvals.
+        protectedNames.add(name);
       }
     }
     const candidates = await Promise.all(names
@@ -247,7 +286,9 @@ export class LocalAgentStore {
     }
     const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
     if (!isRecord(parsed) || !isRecord(parsed.thread) || parsed.thread.id !== id ||
-      !Array.isArray(parsed.messages) || !Array.isArray(parsed.actions)) {
+      !Array.isArray(parsed.messages) || !Array.isArray(parsed.actions) ||
+      !parsed.messages.every(isTranscriptMessage) ||
+      !parsed.actions.every(action => isRecord(action) && typeof action.id === "string")) {
       throw new Error("Local agent thread file is malformed.");
     }
     if (parsed.summary !== undefined && (!isRecord(parsed.summary)

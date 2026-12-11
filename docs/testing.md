@@ -72,7 +72,7 @@ Python run may need network access to install its locked `uv` dependencies.
 | “Don't trust changed model files.” | Tamper with trained weights | Verification, activation, serving resolution, and resume reject corruption |
 | “A rehearsal isn't a trained model.” | Runtime dry-run | No process call, registered model, activation, or serving target |
 
-Files live in `src/__tests__/workflows/`. The conversation fixture scripts only
+See the [reusable scenarios](../src/__tests__/workflows/scenarios/README.md) in `src/__tests__/workflows/`. The conversation fixture scripts only
 the provider stream; it does not replace Pi or pretend tool calls succeeded.
 The runtime fixture replaces only the expensive Python model process, emitting
 its protocol responses and artifact files. Splitting, scoring, manifests,
@@ -114,7 +114,7 @@ the usual environment overrides. Configure these with `tt agent configure`
 and save that provider's credentials with `/login` first. Live calls may incur
 provider charges; they are deliberately excluded from `npm test` and CI's
 default gate. The runner uses the normal model-runtime initialization,
-including its saved configuration normalization and any provider credential refresh.
+including any provider credential refresh. For local inference see [local setup](agent.md#local-inference).
 
 Eight synthetic cases cover spec review, a reviewed spec edit, an adapter preview, a foundation preview,
 an invalid spec, an honest handoff for report inspection and serving, a configured

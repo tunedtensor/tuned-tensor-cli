@@ -107,10 +107,11 @@ tt runs report <run-id>
 
 ### Chat with the agent
 
+Start a [local model endpoint](docs/agent.md#local-inference) and configure
+its model ID. You can also use your own remote provider.
+
 ```bash
 tt                       # open the conversational terminal
-› /login openrouter      # enter your OpenRouter API key
-› /model openrouter/<model-id>
 › Add five more billing examples to my spec
 › Dry-run the pipeline
 ```
