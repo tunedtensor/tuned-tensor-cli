@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Opt-in, paid evaluation of the real TT agent. Run via `node --import tsx`.
+ * Opt-in, live evaluation of the real TT agent. Run via `node --import tsx`.
  * It prepares proposals only: approvals, training, downloads and HF search are
  * blocked. Temporary projects and threads are deleted after every invocation.
  * createPiModelRuntime uses the normal saved credentials/custom model config;
@@ -34,7 +34,7 @@ const { values } = parseArgs({ options: {
 if (values.help) {
   process.stdout.write(`Usage: node --import tsx scripts/eval-agent.ts [options]
 
-Runs paid model calls using the provider/model/thinking configured in TT.
+Uses TT’s configured provider, model and thinking level. Remote calls may incur charges.
 Uses synthetic temporary projects; never approves or executes proposals.
 JSON lines report assertions and redacted evidence. Exit 1 on any failed check.
 Cases marked for human review additionally require inspecting the response.

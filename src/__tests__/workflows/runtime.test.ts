@@ -390,9 +390,11 @@ describe("agent result review and task acceptance", () => {
 
   it("routes actual tool proposals through approval and refuses duplicate dispatch", async () => {
     const { store } = await setupAgent();
-    const tools = createTunedTensorTools({ propose: async action => action }, { workspaceRoot: root });
+    const propose = vi.fn(async (action: AgentAction) => action);
+    const tools = createTunedTensorTools({ propose }, { workspaceRoot: root });
     const proposed = await tools.find(tool => tool.name === "prepare_activate_local_model")!.execute("prepare", { run_id: firstRunId });
-    const action = proposed.details as AgentAction;
+    const action = propose.mock.calls[0]![0];
+    expect(proposed.details).toEqual({ actionId: action.id });
     expect(action.operation).toBe("activate_local_model");
     expect((await getActiveModel(store)).pointer).toBeNull();
     const persist = vi.fn(async () => {});

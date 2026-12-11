@@ -109,7 +109,7 @@ describe("local agent store", () => {
           updated_at: `2026-08-09T10:00:0${index}.000Z`,
         },
         messages: Array.from({ length: 10 }, (_, message) => ({
-          role: "assistant",
+          role: "user",
           content: `${message}:${"x".repeat(900)}`,
         })),
         actions: index === 0 ? [{

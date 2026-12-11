@@ -14,6 +14,42 @@ project, derive the canonical pipeline from `tunedtensor.json`, present the
 resolved plan, and prepare a sealed dry-run for `/approve`. Workflow commands
 such as `runs list` and `doctor` work immediately without any credentials.
 
+## Local inference
+
+Start an OpenAI-compatible server on your machine with a tool-capable model.
+Merge the following provider into `~/.tuned-tensor/agent/models.json`. Match the
+port, model ID and context window to the running server. This example assumes
+a loopback server that accepts a placeholder key.
+
+```json
+{
+  "providers": {
+    "local": {
+      "baseUrl": "http://127.0.0.1:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "local",
+      "models": [
+        { "id": "my-model", "reasoning": false, "contextWindow": 16384, "maxTokens": 4096 }
+      ]
+    }
+  }
+}
+```
+
+```bash
+tt agent configure --provider local --model my-model --thinking off
+tt agent status
+tt
+```
+
+For a server requiring authentication, replace the placeholder with a reference
+such as `"$LOCAL_MODEL_KEY"` and set the environment variable privately.
+The agent and model can both run locally. Hugging Face searches and downloads
+still use the network. Set `TT_NO_UPDATE_CHECK=1` to disable npm update checks.
+Leave `runtime.gpu` unset for training on this machine.
+
+## Other providers
+
 For example, with OpenRouter:
 
 ```text
@@ -98,8 +134,9 @@ download with only a training split still needs distinct held-out data.
 
 When a conversation approaches the model's context budget, TT automatically
 summarizes earlier turns using Pi and the selected model, and shows progress.
-The trigger reserves the full reply allowance plus 4,096 tokens for protocol
-headroom; it does not apply an additional percentage reserve. Usage measured
+TT limits each reply to the smallest of the model output limit, one eighth of
+its context window and 4,096 tokens. It reserves the same allowance plus 4,096
+tokens for protocol overhead before sending a request. Usage measured
 before a summary is ignored, while new provider usage calibrates the next
 trigger, including after resume.
 The summary preserves goals, decisions and action outcomes and is saved for
@@ -108,7 +145,11 @@ model request (or several for unusually long histories). The transcript stays
 in local history subject to the existing storage limits, and pending approvals
 remain intact. If the current request is still too large, summarization fails,
 or the model stops at its token limit, TT reports the problem instead of silently
-returning to the prompt. A failed summary does not replace the saved one.
+returning to the prompt. A failed summary leaves the previous summary intact.
+Each user request allows up to 12 tool attempts, including unknown tools and
+invalid arguments. At the limit TT stops and shows an error. Existing proposals
+remain available for review. Failed or cancelled responses leave action outcomes
+available for the next turn without repeating the underlying actions.
 
 For educational questions about how or why training works, the agent can read
 the exact Python implementation shipped with the running TT build. The source

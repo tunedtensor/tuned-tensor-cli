@@ -26,12 +26,11 @@ export function approvedResultForModel(operation: string | undefined, output: un
   return undefined;
 }
 
-export function approvedResultsNote(actions: AgentAction[]): string | undefined {
+export function approvedResultsNote(actions: AgentAction[]) {
   const settled = new Set(["completed", "failed", "rejected", "outcome_unknown"]);
   const pending = actions.filter((action) => action.result_reported !== true
     && (action.result !== undefined || settled.has(action.status ?? "")));
   if (pending.length === 0) return undefined;
-  for (const action of pending) action.result_reported = true;
   const outcomes = pending.map((action) => {
     const args = record(action.arguments);
     return JSON.stringify({
@@ -42,5 +41,5 @@ export function approvedResultsNote(actions: AgentAction[]): string | undefined 
       result: action.result,
     });
   });
-  return `[Action outcomes, recorded by tt]\n${outcomes.join("\n")}\nThese are historical action outcomes. Read the current spec before describing its current contents or proposing another edit.`;
+  return { pending, text: `[Action outcomes, recorded by tt]\n${outcomes.join("\n")}\nThese are historical action outcomes. Read the current spec before describing its current contents or proposing another edit.` };
 }
