@@ -136,6 +136,8 @@ function diffStyle(line: string): (text: string) => string {
 
 function approvalQuestion(action: AgentAction): string {
   switch (action.operation) {
+    case "execute_tt_command":
+      return "Run this exact TT command once?";
     case "serve_local_model":
       return "Start this model server on your GPU?";
     case "stop_local_service":
@@ -165,6 +167,8 @@ function approvalQuestion(action: AgentAction): string {
 
 function completionMessage(action: AgentAction | null): string {
   switch (action?.operation) {
+    case "execute_tt_command":
+      return "TT command finished.";
     case "serve_local_model":
       return "Model server loading started. Ask for service status to verify readiness.";
     case "stop_local_service":
@@ -194,6 +198,9 @@ function completionMessage(action: AgentAction | null): string {
 
 function completionDetail(operation: string | undefined, output: unknown): string | undefined {
   if (!isRecord(output)) return undefined;
+  if (operation === "execute_tt_command") {
+    return sanitizeTerminalText([output.saved && "Saved " + output.saved, output.local_output].filter(Boolean).join("\n"));
+  }
   if (operation === "start_local_pipeline" && typeof output.background_run_id === "string") {
     return `Run ${output.background_run_id.slice(0, 8)} · tt pipeline status ${output.background_run_id.slice(0, 8)}`;
   }
@@ -370,7 +377,7 @@ export class TunedTensorAgentSession {
         });
       }
       for (const warning of preview?.validation?.warnings ?? []) push(`! ${warning}`, chalk.yellow);
-    } else if (action.operation === "split_local_dataset") {
+    } else if (action.operation === "split_local_dataset" || action.operation === "execute_tt_command") {
       out.push(`${GUTTER}${bar}`);
       push(formatJson(action.preview ?? {}), chalk.dim);
     } else {
@@ -542,6 +549,10 @@ export class TunedTensorAgentSession {
   }
 
   async send(prompt: string, context?: AgentTurnContext): Promise<AgentTurnResult | null> {
+    return this.sendRequest(prompt, context, prompt.trim());
+  }
+
+  private async sendRequest(prompt: string, context?: AgentTurnContext, original?: string): Promise<AgentTurnResult | null> {
     const normalized = prompt.trim();
     if (!normalized) return null;
     const thread = await this.ensureThread();
@@ -578,7 +589,7 @@ export class TunedTensorAgentSession {
       if (proposals.length > 0) this.writePendingHint();
       throw failure.error;
     }
-    await this.reviewProposals(proposals, result !== null, context);
+    await this.reviewProposals(proposals, result !== null, context, original);
     return result;
   }
 
@@ -598,6 +609,7 @@ export class TunedTensorAgentSession {
     actions: AgentAction[],
     canPrompt: boolean,
     context?: AgentTurnContext,
+    original?: string,
   ): Promise<void> {
     if (actions.length === 0) return;
     if (!this.prompter || !canPrompt) {
@@ -611,7 +623,7 @@ export class TunedTensorAgentSession {
         : approvalQuestion(action);
       const decision = await this.prompter(`${GUTTER}${chalk.yellow("?")} ${chalk.bold(label)}`);
       try {
-        if (decision === "approve") await this.approve(action.id, context);
+        if (decision === "approve") await this.approve(action.id, context, original);
         else if (decision === "reject") await this.reject(action.id);
         else {
           this.io.write(chalk.dim(`${GUTTER}Left pending. Use /approve or /reject when you're ready.\n`));
@@ -639,25 +651,40 @@ export class TunedTensorAgentSession {
     return candidates[0]!;
   }
 
+  private continuationDepth = 0;
+
   private async approve(
     idOrPrefix?: string,
     context?: AgentTurnContext,
+    original?: string,
   ): Promise<void> {
     const action = this.resolvePendingAction(idOrPrefix);
     action.status = "executing";
     this.runningAction = action;
+    let result: AgentTurnResult | null;
     try {
-      await this.runStream(async (signal) => {
+      result = await this.runStream(async (signal) => {
         const onEvent = (event: AgentStreamEvent) => this.renderEvent(event);
         return context
           ? await this.options.client.approveAction(action.id, onEvent, signal, context)
           : await this.options.client.approveAction(action.id, onEvent, signal);
-      }, action.operation === "run_local_pipeline" || action.operation === "prefetch_local" || action.operation === "split_local_dataset");
+      }, action.operation === "execute_tt_command" || action.operation === "run_local_pipeline" || action.operation === "prefetch_local" || action.operation === "split_local_dataset");
     } finally {
       // Approval is one-way once requested. Preflight failures, completed
       // actions, and unknown outcomes are all non-retryable under this ID.
       this.pendingActions.delete(action.id);
       this.runningAction = null;
+    }
+    if (result?.status === "completed" && action.operation === "execute_tt_command"
+        && isRecord(action.preview) && action.preview.continue_after_approval === true
+        && this.pendingActions.size === 0 && this.continuationDepth < 8) {
+      this.continuationDepth++;
+      try {
+        const task = original ? "Original request: " + original + "\n" : "";
+        await this.sendRequest(task + "The approved step succeeded. Do not repeat it. Use the exact paths above. Propose only the next requested step for separate approval, or summarize if finished.", context, original);
+      } finally {
+        this.continuationDepth--;
+      }
     }
   }
 

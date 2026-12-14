@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { Command } from "commander";
-import chalk from "chalk";
 import {
   type AgentConversationClient,
 } from "./agent-client.js";
@@ -18,18 +17,9 @@ import {
   type ShellCommandRequest,
   type ShellCommandResult,
 } from "./shell.js";
-import {
-  discoverShellContext,
-  formatShellContext,
-  formatShellStatus,
-} from "./shell-context.js";
+import { registerCommandTree, childEnvironment } from "./command-tree.js";
 import { isJsonMode, setJsonMode } from "./output.js";
-import { registerSpecCommands } from "./commands/spec.js";
-import { registerLocalCommands } from "./commands/local.js";
-import { registerAgentCommands } from "./commands/agent.js";
-import { registerPipelineCommands } from "./commands/pipeline.js";
 import { createBackgroundRunExecutor, type BackgroundRunExecutor } from "./local-background-run-action.js";
-import { registerUpgradeCommand } from "./commands/upgrade.js";
 import {
   cachedCliUpdate,
   checkForCliUpdate,
@@ -200,13 +190,18 @@ export async function runSelfCommand(
     const child = spawn(process.execPath, [entrypoint, ...(options.captureJson ? ["--json"] : []), ...args], {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: options.captureJson ? ["inherit", "pipe", "inherit"] : "inherit",
+      stdio: options.captureJson ? ["ignore", "pipe", "inherit"] : "inherit",
       detached: process.platform !== "win32",
     });
     let stdout = "";
+    let capturedBytes = 0;
+    const maxBytes = 32 * 1024 * 1024;
     if (options.captureJson) {
       child.stdout!.setEncoding("utf8");
-      child.stdout!.on("data", (chunk: string) => { stdout += chunk; });
+      child.stdout!.on("data", (chunk: string) => {
+        capturedBytes += Buffer.byteLength(chunk);
+        if (capturedBytes <= maxBytes) stdout += chunk;
+      });
     }
     const forwardSignal = (signal: NodeJS.Signals) => {
       // The child command may own another process subtree. Translate a
@@ -243,6 +238,10 @@ export async function runSelfCommand(
     });
     child.once("close", (exitCode, signal) => {
       cleanup();
+      if (capturedBytes > maxBytes) {
+        reject(new Error("TT output exceeded 32 MiB. Use a smaller input batch."));
+        return;
+      }
       const signalNumber = signal ? osConstants.signals[signal] : undefined;
       resolve({
         exitCode: exitCode ?? (
@@ -253,16 +252,6 @@ export async function runSelfCommand(
       });
     });
   });
-}
-
-function childEnvironment(
-  root: { color?: boolean },
-  base: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv {
-  return {
-    ...base,
-    ...(root.color === false ? { FORCE_COLOR: "0" } : {}),
-  };
 }
 
 export function createProgram(
@@ -316,83 +305,10 @@ export function createProgram(
     });
   };
 
-  program
-    .name("tt")
-    .description("Tuned Tensor — converse, train, and inspect from one local terminal")
-    .version(version)
-    .option("--json", "Output raw JSON")
-    .option("--no-color", "Disable colors")
-    .showSuggestionAfterError()
-    .hook("preAction", () => {
-      const root = program.opts<{ json?: boolean; color?: boolean }>();
-      if (root.json) setJsonMode(true);
-      if (root.color === false) {
-        process.env.FORCE_COLOR = "0";
-        chalk.level = 0;
-      }
-    });
-
-  registerLocalCommands(program, {
-    invokeLocal,
-    cwd,
-    env,
-    stdin: runtime.stdin ?? process.stdin,
-    stdout: runtime.stdout ?? process.stdout,
-    stderr: runtime.stderr ?? process.stderr,
+  return registerCommandTree(program, version, {
+    cwd, env, argv: runtime.argv, stdin: runtime.stdin, stdout: runtime.stdout, stderr: runtime.stderr,
+    invokeLocal, getModelRuntime, openShell,
   });
-  registerSpecCommands(program, cwd);
-  registerPipelineCommands(program);
-  registerUpgradeCommand(program, {
-    version,
-    entrypoint: runtime.argv?.[1] ?? process.argv[1],
-    env,
-  });
-  registerAgentCommands(program, {
-    get env() { return childEnvironment(program.opts(), env); },
-    output: runtime.stdout ?? process.stdout,
-    getRuntime: getModelRuntime,
-  });
-
-  program
-    .command("status")
-    .description("Show local and project context")
-    .action(async () => {
-      const root = program.opts<{ color?: boolean }>();
-      const context = await discoverShellContext({
-        cwd,
-        env: childEnvironment(root, env),
-      });
-      const output = runtime.stdout ?? process.stdout;
-      if (isJsonMode()) {
-        output.write(`${JSON.stringify({ context }, null, 2)}\n`);
-        return;
-      }
-      output.write(`${chalk.bold.hex("#8B5CF6")("Tuned Tensor status")}\n`);
-      output.write(`${formatShellStatus(context).join("\n")}\n\n`);
-      output.write(`${chalk.bold("Context")}\n`);
-      output.write(`${formatShellContext(context).join("\n")}\n`);
-    });
-
-  program
-    .command("shell")
-    .description("Open the conversational terminal")
-    .action(openShell);
-
-  program.addHelpText(
-    "after",
-    `
-Examples:
-  tt                     Open the conversational terminal (TTY only)
-  tt hardware
-  tt doctor tunedtensor.json
-  tt pipeline run --spec tunedtensor.json --dry-run
-  tt serve active
-  tt runs list
-  tt agent configure --provider openrouter --model <model>
-`,
-  );
-
-  return program;
 }
 
 function createShellAgent(options: {

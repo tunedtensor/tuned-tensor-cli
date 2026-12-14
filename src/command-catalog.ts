@@ -1,3 +1,8 @@
+import { Command } from "commander";
+import { registerCommandTree } from "./command-tree.js";
+import { SPEC_OPERATIONS } from "./commands/spec.js";
+import { COMMAND_DEFINITIONS, COMMAND_GROUPS, type CliCommandDefinition } from "./local-runtime/cli-definitions.js";
+
 export type WorkflowMode = "local";
 
 export type CommandGroup =
@@ -8,73 +13,81 @@ export type CommandGroup =
 export interface CatalogCommand {
   path: string;
   description: string;
+  usage: string;
+  options: string[];
+  arguments?: string[];
+  aliases?: string[];
   group: CommandGroup;
   modes: readonly WorkflowMode[];
 }
 
-const LOCAL = ["local"] as const;
+function groupFor(path: string): CommandGroup {
+  const [root = "", op = ""] = path.split(" ");
+  if (root === "models") {
+    if (op === "predict") return "Workflow";
+    return op === "list" || op === "get" ? "Inspect" : "Serving";
+  }
+  if (root === "serve") return "Serving";
+  if (["runs", "assets", "agent", "hardware", "info", "status", "upgrade"].includes(root)) return "Inspect";
+  if (root === "pipeline" && ["list", "status", "logs"].includes(op)) return "Inspect";
+  return "Workflow";
+}
 
-/**
- * The catalog is deliberately metadata-only. Commander and the local runtime
- * remain the source of truth for argument validation; the shell uses this list
- * for discovery, help, and completion without executing either backend.
- */
-export const COMMAND_CATALOG: readonly CatalogCommand[] = [
-  { path: "spec", description: "Review the current behavior spec.", group: "Workflow", modes: LOCAL },
-  { path: "spec view", description: "Readable, highlighted behavior spec; add a section name for detail.", group: "Workflow", modes: LOCAL },
-  ...["show", "diff", "validate", "history"].map(operation => ({ path: `spec ${operation}`, description: `Review behavior spec ${operation}.`, group: "Workflow" as const, modes: LOCAL })),
-  { path: "init", description: "Create a local behaviour-spec project.", group: "Workflow", modes: LOCAL },
-  { path: "validate", description: "Validate a local fine-tuning project.", group: "Workflow", modes: LOCAL },
-  { path: "doctor", description: "Check the local host and run prerequisites.", group: "Workflow", modes: LOCAL },
-  { path: "hardware", description: "Inventory this host and report train, fine-tune, and inference limits.", group: "Inspect", modes: LOCAL },
-  { path: "pipeline init", description: "Write a canonical v1 pipeline recipe.", group: "Workflow", modes: LOCAL },
-  { path: "pipeline validate", description: "Validate a pipeline without executing it.", group: "Workflow", modes: LOCAL },
-  { path: "pipeline plan", description: "Resolve pipeline steps and required artifacts.", group: "Workflow", modes: LOCAL },
-  { path: "pipeline run", description: "Run or dry-run a local pipeline.", group: "Workflow", modes: LOCAL },
-  { path: "pipeline start", description: "Start a real run in the background with an audit record.", group: "Workflow", modes: LOCAL },
-  { path: "pipeline list", description: "List background runs.", group: "Inspect", modes: LOCAL },
-  { path: "pipeline status", description: "Show a background run's status, audit check and recent log.", group: "Inspect", modes: LOCAL },
-  { path: "pipeline logs", description: "Print a background run's log.", group: "Inspect", modes: LOCAL },
-  { path: "pipeline cancel", description: "Stop an active background run.", group: "Workflow", modes: LOCAL },
-  { path: "shell", description: "Open the conversational terminal.", group: "Workflow", modes: LOCAL },
+function localEntry(path: string, definition: CliCommandDefinition): CatalogCommand {
+  return {
+    path, group: groupFor(path), modes: ["local"],
+    description: definition.description, usage: definition.usage,
+    options: definition.options.map(({ name, value, description }) =>
+      [name, ...(value ? [`<${value}>`] : []), description].join(" ")),
+  };
+}
 
-  { path: "runs list", description: "List local runs.", group: "Inspect", modes: LOCAL },
-  { path: "runs get", description: "Show a local run.", group: "Inspect", modes: LOCAL },
-  { path: "runs report", description: "Show a local run report.", group: "Inspect", modes: LOCAL },
-  { path: "runs compare", description: "Compare two local run reports.", group: "Inspect", modes: LOCAL },
-  { path: "runs events", description: "Show local run progress events.", group: "Inspect", modes: LOCAL },
-  { path: "runs audit", description: "Verify a run's event log and report, with timeline and provenance.", group: "Inspect", modes: LOCAL },
+/** Read registered metadata only. Never parse argv, invoke a handler or spawn tt for help. */
+export function buildCommandCatalog(program: Command): CatalogCommand[] {
+  const entries: CatalogCommand[] = [];
+  function visit(parent: Command, prefix: string) {
+    const visible = parent.createHelp().visibleCommands(parent);
+    for (const child of parent.commands) {
+      if (!visible.includes(child)) continue;
+      const path = prefix + child.name();
+      const group = Object.hasOwn(COMMAND_GROUPS, path) ? COMMAND_GROUPS[path] : undefined;
+      const definition = Object.hasOwn(COMMAND_DEFINITIONS, path) ? COMMAND_DEFINITIONS[path] : undefined;
+      if (group) {
+        for (const [name, detail] of Object.entries(group.subcommands)) {
+          entries.push(localEntry(path + " " + name, detail));
+        }
+      } else if (definition) {
+        entries.push(localEntry(path, definition));
+      } else if (child.commands.length) {
+        visit(child, path + " ");
+      } else {
+        const help = child.createHelp();
+        const entry: CatalogCommand = {
+          path, group: groupFor(path), modes: ["local"],
+          description: child.description(), usage: ("tt " + path + " " + child.usage()).trim(),
+          aliases: child.aliases().map(alias => prefix + alias),
+          arguments: child.registeredArguments.map(arg => help.argumentTerm(arg) + " " + help.argumentDescription(arg)),
+          options: help.visibleOptions(child).filter(option => child.options.includes(option)).map(option =>
+            [option.flags, option.mandatory ? "(required)" : "", help.optionDescription(option)].filter(Boolean).join(" ")),
+        };
+        entries.push(entry);
+        // spec uses an operation argument rather than Commander subcommands.
+        if (path === "spec") {
+          for (const op of SPEC_OPERATIONS) {
+            entries.push({ ...entry, path: path + " " + op, description: `Review behavior spec (${op}).`,
+              usage: `tt spec ${op} [path]`, arguments: entry.arguments?.slice(1) });
+          }
+        }
+      }
+    }
+  }
+  visit(program, "");
+  return entries;
+}
 
-  { path: "models list", description: "List local models.", group: "Inspect", modes: LOCAL },
-  { path: "models get", description: "Show a local model.", group: "Inspect", modes: LOCAL },
-  { path: "models serve", description: "Serve a model through an OpenAI-compatible API.", group: "Serving", modes: LOCAL },
-  { path: "models verify", description: "Verify a local model artifact.", group: "Serving", modes: LOCAL },
-  { path: "models prefetch", description: "Download the spec's base model, or any model with --repo.", group: "Serving", modes: LOCAL },
-  { path: "models verify-base", description: "Verify the local base-model snapshot.", group: "Serving", modes: LOCAL },
-  { path: "runs benchmark", description: "Measure inference or compare a challenger on a decision holdout.", group: "Inspect", modes: LOCAL },
-  { path: "models predict", description: "Apply a saved decision model to local JSONL.", group: "Workflow", modes: LOCAL },
-  { path: "datasets prepare", description: "Populate a decision spec from labelled JSONL.", group: "Workflow", modes: LOCAL },
-  { path: "datasets redact", description: "Mask selected text fields and discard other columns.", group: "Workflow", modes: LOCAL },
-  { path: "datasets inspect", description: "Validate and inspect a local chat JSONL file.", group: "Workflow", modes: LOCAL },
-  { path: "datasets split", description: "Split local chat JSONL with ratios, grouping, and a seed.", group: "Workflow", modes: LOCAL },
-  { path: "datasets prefetch", description: "Download the spec's dataset files, or any dataset files with --repo.", group: "Workflow", modes: LOCAL },
-  { path: "datasets verify", description: "Verify the cached Hugging Face dataset files.", group: "Workflow", modes: LOCAL },
-  { path: "assets list", description: "List downloaded Hugging Face datasets and models.", group: "Inspect", modes: LOCAL },
-  { path: "assets path", description: "Print where a downloaded dataset or model lives.", group: "Inspect", modes: LOCAL },
-  { path: "assets verify", description: "Re-hash downloaded files against their manifests.", group: "Inspect", modes: LOCAL },
-  { path: "models active", description: "Show the active local model.", group: "Serving", modes: LOCAL },
-  { path: "models activate", description: "Activate a verified local model.", group: "Serving", modes: LOCAL },
-  { path: "models rollback", description: "Roll back the active local model.", group: "Serving", modes: LOCAL },
-  { path: "serve", description: "Serve a local adapter, active model, or base model.", group: "Serving", modes: LOCAL },
-
-  { path: "info", description: "Show local runtime package information.", group: "Inspect", modes: LOCAL },
-  { path: "upgrade", description: "Upgrade tt to the latest release.", group: "Inspect", modes: LOCAL },
-  { path: "status", description: "Show local project context.", group: "Inspect", modes: LOCAL },
-  { path: "agent models", description: "List provider models for the laptop-local TT agent.", group: "Inspect", modes: LOCAL },
-  { path: "agent configure", description: "Select the laptop-local TT agent model.", group: "Inspect", modes: LOCAL },
-
-  { path: "agent status", description: "Show the laptop-local TT agent selection.", group: "Inspect", modes: LOCAL },
-] as const;
+const tree = registerCommandTree(new Command(), "catalog", {});
+export const GLOBAL_OPTIONS = tree.createHelp().visibleOptions(tree).map(o => o.flags + " " + o.description);
+export const COMMAND_CATALOG: readonly CatalogCommand[] = buildCommandCatalog(tree);
 
 export interface SlashCommand {
   path: string;

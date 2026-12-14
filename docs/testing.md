@@ -94,6 +94,21 @@ Boundary tests cover credential filtering and stage dispatch. These tests
 require local rsync and the Unix process tools, but no AWS account, SSH server
 or GPU. They do not establish real SSH disconnect behavior or CUDA compatibility.
 
+### Adding a CLI command
+
+Register public commands in the shared Commander tree or the local runtime
+definitions in `src/local-runtime/cli-definitions.ts`. Agent lookup, shell
+help and completion read the same metadata. Include informative descriptions,
+option values and defaults. `src/__tests__/agent-commands.test.ts` checks
+coverage and verifies that hidden commands stay internal. For a matching
+agent capability, add a hint in `src/agent-commands.ts`. Give each public path exactly one
+execution policy. Use `src/agent-command-routes.ts` for operations that
+already have a dedicated approval flow. For other commands define the
+allowed argument types and effects in `src/agent-command-action.ts`.
+Discovery alone grants no execution permission. Run
+`npx vitest run src/__tests__/agent-command-action.test.ts` to exercise
+policy coverage, stale approvals, rejection, replay and continuation.
+
 ## Real agent evaluation
 
 The deterministic tests cannot establish whether a model interprets ordinary
@@ -106,6 +121,7 @@ npm run eval:agent -- --help
 npm run eval:agent -- --list
 npm run eval:agent
 npm run eval:agent -- --scenario adapter-dry-run
+npm run eval:agent -- --scenario command-lookup
 npm run --silent eval:agent > agent-eval.jsonl # Save JSON lines without npm's banner
 ```
 
@@ -117,7 +133,7 @@ Remote providers may charge for calls. The runner uses the normal credential
 store and refresh behavior. Live evaluation is opt-in and excluded from both
 `npm test` and the default CI checks.
 
-Eight synthetic cases cover spec review, a reviewed spec edit, an adapter preview, a foundation preview,
+Synthetic cases cover installed command lookup, spec review, a reviewed spec edit, an adapter preview, a foundation preview,
 an invalid spec, an honest handoff for report inspection and serving, a configured
 Hugging Face dataset download handoff, and foundation dataset compatibility.
 Assertions check tool use, sealed proposal contents, requested execution mode,
@@ -139,7 +155,7 @@ cancellation causes a hard failure after a five-second grace period.
 JSON lines include the selected model/thinking, individual assertions,
 responses, tool/proposal evidence, request counts, and elapsed time. Known
 provider/environment secrets are redacted. Any failed automated assertion or
-provider failure exits nonzero. The spec-review, serving-handoff and dataset-handoff cases also require a
+provider failure exits nonzero. Cases marked for manual review also require a
 person to check factual accuracy, command correctness and that the answer invents
 no results or unsupported engine capabilities.
 An automated pass is not a completed human review.

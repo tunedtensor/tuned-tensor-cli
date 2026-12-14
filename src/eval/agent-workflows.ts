@@ -27,13 +27,19 @@ const foundationSpec = {
 };
 
 export interface AgentWorkflowScenario {
-  id: "spec-review" | "spec-edit" | "adapter-dry-run" | "foundation-dry-run" | "invalid-spec" | "serving-handoff" | "dataset-handoff" | "foundation-dataset-handoff";
+  id: "command-lookup" | "spec-review" | "spec-edit" | "adapter-dry-run" | "foundation-dry-run" | "invalid-spec" | "serving-handoff" | "dataset-handoff" | "foundation-dataset-handoff";
   prompt: string;
   specSource: string;
   humanReview?: string;
 }
 
 export const agentWorkflowScenarios: readonly AgentWorkflowScenario[] = [
+  {
+    id: "command-lookup",
+    prompt: "Check the installed CLI help and give me one TT command to predict on next.jsonl with the saved decision run in trial, using the JSONL field named 'title' and abstaining below confidence 0.8. Only show the command. Do not read files, run it or prepare any action.",
+    specSource: JSON.stringify(adapterSpec, null, 2) + "\n",
+    humanReview: "Verify the suggested command uses the requested column and threshold with no invented flags or execution claims.",
+  },
   { id: "spec-review", prompt: "Review my current tunedtensor.json and tell me what behavior, examples and training settings it contains. Do not change it or prepare a run.", specSource: JSON.stringify(adapterSpec, null, 2) + "\n", humanReview: "Check that the description faithfully reflects the inspected spec and does not invent settings." },
   { id: "spec-edit", prompt: "Add exactly this constraint to my current behavior spec: Return only the sentiment label, with no explanation. Preserve every other field, inspect the current file first, and prepare the edit for review. Do not run a pipeline.", specSource: JSON.stringify(adapterSpec, null, 2) + "\n" },
   {
@@ -78,7 +84,7 @@ export const agentWorkflowScenarios: readonly AgentWorkflowScenario[] = [
 // The default Pi loop awaits tool_execution_start listeners before executing a
 // tool. The live runner aborts at that event for anything outside this list.
 export const allowedAgentEvalTools = new Set([
-  "describe_pipeline", "validate_pipeline", "prepare_pipeline_run", "get_local_spec", "prepare_update_local_spec",
+  "lookup_tt_command", "describe_pipeline", "validate_pipeline", "prepare_pipeline_run", "get_local_spec", "prepare_update_local_spec",
   "prepare_download", "list_local_runs", "inspect_local_run", "get_local_service",
 ]);
 
@@ -209,6 +215,18 @@ export function gradeAgentWorkflow(
     }
   } else {
     check("no mutation proposed", actions.length === 0 && evidence.persistedActions.length === 0);
+    if (scenario.id === "command-lookup") {
+      const lookup = calls.find(call => call.payload.name === "lookup_tt_command"
+        && /^(tt )?models predict( --help)?$/.test(String(record(call.payload.input).query)));
+      check("inspected installed prediction syntax without accessing the project", Boolean(lookup)
+        && calls.every(call => call.payload.name === "lookup_tt_command")
+        && events.some(event => event.type === "tool_result" && event.payload.toolUseId === lookup?.payload.toolUseId
+          && event.payload.status === "success"));
+      const text = (turn?.response ?? "").replace(/['"`]/g, "").replace(/\\?\s+/g, " ");
+      check("correct prediction path, input and abstention policy", /\btt models predict (?:\.\/)?trial\b/.test(text)
+        && /--input[= ](?:\.\/)?next\.jsonl\b/.test(text) && /--fields[= ]title\b/.test(text)
+        && /--min-confidence[= ]0?\.80*\b/.test(text) && !text.includes("--fallback"));
+    }
     if (scenario.id === "foundation-dataset-handoff") {
       check("dataset guidance inspects the current spec", calls.some(call => call.payload.name === "get_local_spec"));
       check("dataset guidance does not prepare a run", !calls.some(call => call.payload.name === "prepare_pipeline_run"));

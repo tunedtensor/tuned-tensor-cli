@@ -14,6 +14,61 @@ project, derive the canonical pipeline from `tunedtensor.json`, present the
 resolved plan, and prepare a sealed dry-run for `/approve`. Workflow commands
 such as `runs list` and `doctor` work immediately without any credentials.
 
+## Finding the right command
+
+Every conversation starts with a compact index of public commands from
+the installed build. The agent can use `lookup_tt_command` to search by
+keyword or flag and inspect a specific command's usage, options, defaults
+and related agent tools. This also works when resuming an older thread.
+No extra setup or web search is needed.
+
+Try asking “Which commands accept `--pii-model`?” or “How do I predict
+from the `title` field of `next.jsonl` using the run in `trial` and abstain
+below 0.8 confidence?” For example, the latter uses
+
+```sh
+tt models predict trial --input next.jsonl --fields title --min-confidence 0.8
+```
+
+Lookup reads command definitions only. You can also use `/help` or press Tab
+to browse the catalog without a model.
+
+## Executing commands with approval
+
+Ask the agent to perform the work, for example “Redact the title and body
+of rows.jsonl with patterns only into clean.jsonl. Then use the decision run
+in trial to predict on those fields and save the results as labels.json.”
+Patterns alone can miss personal information. Review the output before use.
+
+The agent can propose a public TT command with `prepare_tt_command`.
+Check the argument list, file names, destination and any network or
+configuration effect. Approve once with `y` or `/approve`, reject with `n`
+or `/reject`, or leave it pending with Esc. TT executes the reviewed
+arguments directly with the installed CLI. No copy-and-paste is needed.
+When the preview says the agent will resume, the terminal can ask it for
+the next step after success. Each new command requires its own approval.
+Rejection, failure and interruption stop continuation.
+
+- Use workspace-relative paths without symlinks. TT checks the workspace,
+  command, explicit input contents and output availability again at approval.
+  Use new JSON or JSONL files. Pipeline initialization and migration can
+  update the spec in place and say so in the preview.
+- Optional `save_as` writes the JSON result into a new local `.json` file.
+  The provider gets the outcome and selected aggregate metrics on the next
+  turn. Raw predictions stay local. Command arguments and file names appear
+  in the conversation. Keep secrets out of them.
+- A benchmark using a port sends holdout text to that loopback server.
+  Check who operates it. Configuring a provider changes where future
+  conversations may go. Upgrades can contact npm and replace TT.
+- Downloads, splits, training, cancellation, model selection and serving use
+  their dedicated actions. Real training requires a completed dry run for
+  the same spec in this thread and a separate background-run approval.
+  Activation and serving still require a reviewed adapter.
+- The agent cannot run arbitrary shell text, provide input to an interactive
+  TT shell, use internal commands, force overwrites or override configuration
+  with `--config`. Some direct CLI options have no approved agent equivalent.
+  New CLI commands stay discoverable until an execution policy is added.
+
 ## Local inference
 
 Start an OpenAI-compatible server on your machine with a tool-capable model.

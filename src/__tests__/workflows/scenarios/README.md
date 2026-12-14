@@ -5,7 +5,7 @@ the existing approval, resume, training and serving workflows. Run
 `npm run check` before pushing. The default CLI suite discovers the scenarios
 automatically. They use temporary projects and need no API key or GPU.
 
-- `common.test.ts` runs the same eight cases and assertions as the live evaluation.
+- `common.test.ts` runs the same cases and assertions as the live evaluation.
   The cases cover reading a spec, proposing a precise edit, adapter and foundation
   previews, invalid JSON, a configured download, foundation data and an empty
   project with nothing to serve.

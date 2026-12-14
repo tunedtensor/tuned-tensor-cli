@@ -2,17 +2,30 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-14
+
 ### Added
 
+- The agent, shell help and completion share the public commands registered
+  by the installed CLI. The agent looks up flags and related tools on demand.
+- Agents can execute reviewed TT commands and resume a multi-step request
+  after approval. Each command needs its own approval. Training, downloads,
+  serving and model changes keep their dedicated checks.
 - `tt datasets redact` masks selected JSONL text fields locally. `tt datasets
   prepare` fills a decision spec from labelled rows with optional grouping.
 - `tt models predict` applies a saved decision checkpoint. `tt runs benchmark`
   measures warm inference or compares a challenger on the same holdout.
 - Decision specs support grouped holdouts and a separate evaluation batch
   size. Reports include macro-F1, per-label precision and latency percentiles.
+- Local agent evaluation now includes shared workflow scenarios and an
+  opt-in command lookup check.
 
 ### Fixed
 
+- Agent conversations now bound tool calls, retain pending approvals and
+  retry undelivered action outcomes without replaying completed work.
+- Inline training guidance reports the minimum example count before the
+  holdout split.
 - Workspace fingerprints now use exact file IDs. On Windows, NTFS file IDs
   above 2^53 were rounded, so two neighbouring folders could share a
   fingerprint and an approval prepared for one folder could be accepted in
@@ -23,6 +36,7 @@
 
 ### Changed
 
+- Updated the Pi agent runtime to 1.10.0 and refreshed bundled dependencies.
 - The README is now a short introduction with a quick start and examples. The
   detailed reference moved to guides in `docs/`.
 
