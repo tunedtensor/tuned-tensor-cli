@@ -294,10 +294,10 @@ describe("renderShellBanner", () => {
       version: "0.6.0",
     });
     const rows = banner.trimEnd().split("\n");
-    expect(rows[1]).toContain("tt");
-    expect(rows[3]).toContain("□ ■");
+    expect(rows[1]).toContain("TT");
+    expect(rows[3]).toContain("/____/");
     expect(banner).toContain("v0.6.0");
-    expect(banner).toContain("tt ›");
+    expect(banner).toContain("TT ›");
     expect(banner).toContain("agent not configured");
     expect(banner).toContain("workflow model model_abc123");
     expect(banner).toContain("ctrl+c stop");
@@ -371,7 +371,7 @@ describe("renderShellBanner", () => {
       cwd: resolve("/tmp/local-project"),
       context: fakeContext(resolve("/tmp/local-project")),
     });
-    expect(banner).toContain("tt");
+    expect(banner).toContain("TT");
     expect(banner).not.toContain("v0");
   });
 
@@ -1065,18 +1065,21 @@ describe("spec and machine views in the shell", () => {
 });
 
 describe("the TT logo mark", () => {
-  it("draws the logo's tensor grid in color and in plain characters", () => {
+  it("keeps the stack monochrome and aligned with or without color", () => {
     const level = chalk.level;
     try {
-      chalk.level = 3;
-      const mark = renderMascot();
-      expect(mark).toHaveLength(4);
-      for (const row of mark) expect(terminalWidth(row)).toBe(MASCOT_WIDTH);
-      expect(mark.join("")).toContain("\u001b[38;2;124;58;237m");
-      expect(stripVTControlCharacters(mark.join(""))).not.toMatch(/[◕o]/);
-      chalk.level = 0;
-      expect(renderMascot().slice(1).map((row) => row.trimEnd())).toEqual([" ■ □", " □ ■ □", "   □ ■"]);
-      expect(mascotMark()).toBe("▚");
+      for (const mode of [0, 1, 2, 3] as const) {
+        chalk.level = mode;
+        const mark = renderMascot();
+        expect(mark).toHaveLength(4);
+        for (const row of mark) {
+          expect(terminalWidth(row)).toBe(MASCOT_WIDTH);
+          expect(stripVTControlCharacters(row)).toBe(row);
+        }
+        expect(mark[0]).toContain(mode === 0 ? "_____" : "⠰⣶⠒⠒⢦⡀");
+        expect(mascotMark()).toBe(mode === 0 ? "=" : "▱");
+        expect(terminalWidth(mascotMark())).toBe(1);
+      }
     } finally {
       chalk.level = level;
     }

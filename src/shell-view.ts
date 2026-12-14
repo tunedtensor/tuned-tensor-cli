@@ -426,13 +426,13 @@ export function renderBanner(input: BannerInput): string {
   const { context } = input;
   const tip = bannerTip(input);
   const heading = [
-    `${accent.bold("tt")}${input.version ? ` ${chalk.dim(`v${input.version}`)}` : ""}  ${chalk.dim("Tuned Tensor")}`,
+    `${chalk.bold("TT")}${input.version ? ` ${chalk.dim(`v${input.version}`)}` : ""}`,
     specLine(context),
     chalk.dim(`agent ${agentLabel(context) ?? "not configured"} · workflow model ${input.activeModel}`),
   ];
   const mascot = renderMascot();
   const textWidth = width - MASCOT_WIDTH - 1;
-  // Bottom-align the heading so it sits beside the cube's face.
+  // Align the heading with the lower three rows of the stack.
   const offset = mascot.length - heading.length;
   const lines = mascot.map((row, index) => {
     const text = heading[index - offset] ?? "";
