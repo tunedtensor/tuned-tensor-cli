@@ -606,6 +606,7 @@ function renderKnownJson(args: string[], value: unknown): boolean {
     }
   }
   if (command === "datasets" && isRecord(value)) {
+    if (subcommand === "prepare" || subcommand === "redact") return false;
     if (subcommand === "inspect") {
       printSuccess("Validated local chat JSONL structure");
       printDetail([["File", text(value.file)], ["Rows", text(value.rows)], ["Size", displayBytes(value.size_bytes)], ["SHA-256", text(value.sha256)]]);

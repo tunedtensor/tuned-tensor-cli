@@ -18,8 +18,7 @@ adapter runtime. Native Windows training is not yet end-to-end certified;
 Intel macOS and Windows ARM64 have no compatible packaged PyTorch wheel.
 See the [platform guidance](../hardware.md) for setup and memory caveats.
 
-For a five-action inbox example with local redaction and model comparison,
-see [email triage](email-triage.md).
+To populate a spec from existing data, see [preparing labelled JSONL](../datasets.md#prepare-labelled-jsonl).
 
 ## Spec
 
@@ -121,6 +120,60 @@ On a 4-core CPU a step of 8 examples takes about 15 seconds, so 120 examples
 for 3 epochs trains in about 12 minutes. The tuned checkpoint is about 1.7 GB
 because weights are saved in float32; small fine-tuning updates would be lost
 in bfloat16.
+
+## Predict decisions
+
+```sh
+tt models predict run --input new.jsonl --fields text --pii-model ./piiranha --json
+tt models predict run --input masked.jsonl --min-confidence 0.85 --batch-size 8 --json
+```
+
+Pass the directory from `tt pipeline run --output run`. Prediction needs a
+single training step, the saved workflow and the trained checkpoint. Match
+the [text columns and masking options](../datasets.md#prepare-labelled-jsonl)
+used during preparation. The default input field is `input`.
+
+Each nonblank JSONL record gets an ID starting at `row-0`, the raw
+`prediction`, its `confidence` and all label `probabilities`. The optional
+`--min-confidence` adds a `decision` that becomes null below the threshold.
+Use `--fallback <label>` to select an allowed answer on abstention.
+Choose thresholds using a separate validation set. Each invocation loads
+the model once, so batching a file amortizes startup.
+
+## Benchmark a decision run
+
+```sh
+tt runs benchmark run --batch-size 1
+tt runs benchmark run --batch-size 16
+tt runs benchmark run --model local-model --port 8081 --save-predictions answers.jsonl
+tt runs benchmark run --model local-model --predictions answers.jsonl
+```
+
+Benchmarking also requires one evaluation of the trained model. TT checks
+the saved question, held-out inputs and expected labels against the run.
+The first two commands repeat inference on both checkpoints, reusing CUDA
+weight casts where supported, and report any changes in candidate predictions.
+Measure batch size one for interactive use. Nearest-rank p50 and p95 include
+tokenization and prediction and exclude model loading, file I/O, redaction
+and three warm-up calls. Rows per second uses the sum of timed calls.
+
+With `--model`, TT compares the saved candidate against a challenger and
+reports accuracy, macro-F1, per-label scores and counts of wins on paired
+examples. The candidate timing comes from the pipeline evaluation.
+Use `--port` only with a trusted llama.cpp server on 127.0.0.1. Check its
+logging and forwarding settings first. TT sends the instructions, criteria
+and each holdout input, without group IDs or expected answers. It requests
+a label-only grammar at temperature zero with a 16-token limit. Server
+timings include loopback HTTP and response parsing. Record quantization,
+hardware and cache settings alongside results.
+
+To replay or import a comparison, supply one JSONL object per record in
+`run/data/eval-inputs.jsonl` with `id`, `input_sha256` (lowercase SHA-256 of the
+exact UTF-8 input string), `prediction` (label string or null) and
+`latency_ms` (nonnegative single-request time). Missing, repeated or
+mismatched records fail. Invalid labels count as errors. Model identity
+and imported timings are supplied by the caller. Keep the labelled spec
+and reports away from the challenger.
 
 ## Use the tuned model
 

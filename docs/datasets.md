@@ -1,5 +1,63 @@
 # Datasets and downloads
 
+## Prepare labelled JSONL
+
+Start with a [decision spec](local-runtime/decision.md#spec) describing your
+question, criteria and training settings. A template can omit `examples`.
+Given a local UTF-8 file with one object per line, choose the text, label
+and optional grouping columns by name.
+
+```jsonl
+{"text":"My card was declined.","queue":"payment_declined","case":12}
+{"text":"I lost my wallet.","queue":"lost_or_stolen","case":31}
+```
+
+```sh
+tt datasets prepare tickets.jsonl --spec template.json --output tunedtensor.json \
+  --fields text --label-field queue --group-by case --pii-model ./piiranha
+tt validate tunedtensor.json
+tt pipeline run --spec tunedtensor.json --dry-run
+```
+
+- `--fields` defaults to `input`. A single text column supplies the input
+  directly. Several columns become one `column: value` line each, in the
+  order given. Use the same fields and masking policy when predicting.
+- `--label-field` defaults to `output`. Strings, booleans and integer indices
+  must match the template's allowed answers. TT replaces all examples.
+- `--group-by case,project` links rows sharing any nonempty value within
+  the same column, including transitive links. Each column must exist.
+  Null or blank values make no link. Group IDs in the spec are opaque.
+  A grouping column enters the model input only if explicitly selected.
+- Preparation drops empty inputs and collapses duplicates ignoring case
+  and whitespace after masking. Conflicting labels fail. The summary
+  includes counts of dropped rows, retained labels and groups.
+
+### Redact selected text
+
+```sh
+tt datasets redact records.jsonl --fields title,details --output masked.jsonl --pii-model ./piiranha
+```
+
+This writes just the selected fields and keeps row order and duplicates.
+Use it before a custom transformation. For labelled data, the integrated
+redaction option on `prepare` keeps the target separate from the text.
+
+`redact` requires one masking option. Both `prepare` and `models predict`
+leave text unmasked unless given one. `--patterns-only` covers common names,
+contacts, URLs, long numbers and credential patterns. `--pii-model` adds a
+local [Piiranha v1](https://huggingface.co/iiiorg/piiranha-v1-detect-personal-information)
+detector with overlapping windows and a sensitive name threshold (0.005).
+Supply a directory containing `config.json`, `tokenizer.json` and
+`model.safetensors`. Masking normalizes Unicode and collapses whitespace.
+
+**Review the result locally before training or sharing.** Both approaches
+can miss sensitive facts and mask useful words. Field names, labels and
+template settings must already be safe. Keep files and model weights
+private. TT processes the file in memory, accepts up to 32,000 characters
+per selected field and refuses to overwrite output files. See the
+[email example](../examples/single-spec/email-triage/README.md) for a
+source-specific transformation and a grouped evaluation.
+
 ## Model downloads
 
 `tt models prefetch` shows a progress bar with transfer rate and ETA. Large

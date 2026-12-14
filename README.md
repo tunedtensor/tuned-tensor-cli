@@ -226,7 +226,8 @@ provider. `tt` also checks the public npm registry for updates at most every
 - [Composable pipelines](docs/pipelines.md)
 - [Runs, audit and serving](docs/runs-and-serving.md)
 - [Decision models](docs/local-runtime/decision.md)
-- [Redact email, train a triage model and compare results](docs/local-runtime/email-triage.md)
+- [Prepare labelled JSONL and redact text locally](docs/datasets.md#prepare-labelled-jsonl)
+- [Predict decisions and benchmark models](docs/local-runtime/decision.md#predict-decisions)
 - [Background runs](docs/local-runtime/background-runs.md)
 - [Windows and PowerShell](docs/windows.md)
 

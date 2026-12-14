@@ -1,4 +1,4 @@
-"""Read labelled local mail. Emit only scrubbed decision examples and aggregate counts."""
+"""Select text columns from JSONL and optionally mask sensitive spans before export."""
 from __future__ import annotations
 
 import argparse
@@ -9,7 +9,6 @@ import unicodedata
 from collections import Counter
 from pathlib import Path
 
-LABELS = ("reply", "archive", "escalate", "ignore", "review")
 RULES = [
     ("SECRET", r"(?im)^.*(?:authorization\s*:|bearer\s+|(?:password|passcode|api[ _-]?key|access[ _-]?token|secret|otp)\s*(?:[:=]|is\b)\s*\S).*?$"),
     ("SECRET", r"\b(?:sk-|ghp_|github_pat_|xox[baprs]-)[\w-]{8,}"),
@@ -25,36 +24,10 @@ RULES = [
     ("ID", r"(?i)\b(?:iban|account|routing|ssn|tax id|passport)\s*(?:no\.?|number)?\s*[:#=]?\s*[a-z0-9-]*\d[\w-]*"),
     ("ID", r"\b[\w-]{24,}\b"),
 ]
-QUOTE = re.compile(r"(?im)^\s*(?:>+|on .{1,300}wrote\s*:|(?:-\s*){2,}(?:original message|forwarded message)|--\s*$)|(?:-\s*){3,}original message")
-HEADER = re.compile(r"(?im)^\s*(?:from|to|cc|bcc|reply-to|message-id|received|return-path|sent)\s*:.*$")
-PREFIX = re.compile(r"(?i)^(?:(?:re|fw|fwd)\s*:\s*)+")
-
-
-def fields(row, labelled=True):
-    if not labelled:
-        subject, body, label = row["subject"], row["body"], None
-    elif "input" in row:
-        # TT email-triage-v1. Drop the old task prompt and all teacher explanations.
-        match = re.search(r"(?ms)^Subject:[ \t]*(.*?)\r?\nBody:[ \t]*(.*)$", row["input"])
-        if not match:
-            raise ValueError
-        subject, body = match.groups()
-        label = json.loads(row["output"])["triage"]
-    else:
-        subject, body, label = row["subject"], row["body"], row["triage"]
-    thread = row.get("thread_id")
-    if not all(isinstance(s, str) for s in (subject, body)) or (labelled and label not in LABELS):
-        raise ValueError
-    if thread is not None and (not isinstance(thread, str) or not thread.strip()):
-        raise ValueError
-    return subject, body, label, thread
-
 
 def scrub(text, counts):
     text = unicodedata.normalize("NFKC", text).replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[\u200b-\u200f\ufeff]", "", text)
-    text = QUOTE.split(text, maxsplit=1)[0]
-    text = HEADER.sub("", text)
     for kind, pattern in RULES:
         text, n = re.subn(pattern, f"[{kind}]", text)
         counts[kind] += n
@@ -118,49 +91,64 @@ def detect(texts, folder, counts):
                 yield mask_spans(text, found, counts)
 
 
-def redact(lines, folder, *, labelled):
-    counts = Counter()
-    rows = []
+class DatasetError(ValueError):
+    """Safe to display. Never include source values or parser excerpts."""
+
+
+def select_rows(lines, fields, label_field=None, groups=()):
     for number, line in enumerate(lines, 1):
         if not line.strip():
             continue
         try:
-            subject, body, label, thread = fields(json.loads(line), labelled)
-            if max(len(subject), len(body)) > 32000:
+            row = json.loads(line)
+            values = [row[key] for key in fields]
+            if not all(isinstance(v, str) and len(v) <= 32000 for v in values):
                 raise ValueError
-            original = PREFIX.sub("", " ".join(subject.split())).strip().casefold()
-            rows.append((scrub(subject, counts), scrub(body, counts), label, thread, original))
-        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-            raise ValueError(f"Invalid or oversized email at line {number}") from None
-    texts = [text for row in rows for text in row[:2]]
+            label = row[label_field] if label_field else None
+            if label_field and not isinstance(label, (str, bool, int)):
+                raise ValueError
+            keys = []
+            for key in groups:
+                value = row[key]
+                if value is None:
+                    continue
+                if type(value) not in (str, int):
+                    raise ValueError
+                if str(value).strip():
+                    keys.append((key, str(value).strip()))
+            yield values, str(label).strip() if label_field else None, keys
+        except (ValueError, KeyError, TypeError, RecursionError):
+            raise DatasetError(f"Invalid fields or oversized text at line {number}.") from None
+
+
+def prepare(lines, *, fields, mode, folder=None, patterns=False, label_field=None, groups=()):
+    counts = Counter()
+    rows = list(select_rows(lines, fields, label_field, groups))
+    if not rows:
+        raise DatasetError("Expected at least one JSONL record.")
+    texts = [text for values, _, _ in rows for text in values]
+    if folder or patterns:
+        texts = [scrub(t, counts) for t in texts]
     if folder:
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
         masked = detect([texts[i] for i in order], folder, counts)
         for i, text in zip(order, masked, strict=True):
             texts[i] = text
 
-    return rows, texts, counts
+    summary = {
+        "source_rows": len(rows), "redactions": counts,
+        "detector": "piiranha+patterns" if folder else "patterns" if patterns else "none",
+    }
+    records = [dict(zip(fields, texts[i:i + len(fields)], strict=True))
+               for i in range(0, len(texts), len(fields))]
+    if mode == "redact":
+        return {"records": records, "summary": summary}
 
-
-def prediction_inputs(lines, folder):
-    rows, texts, _ = redact(lines, folder, labelled=False)
-    inputs = []
-    for i in range(len(rows)):
-        subject, body = texts[2*i:2*i + 2]
-        if not (subject.strip() or body.strip()):
-            raise ValueError("Empty email after redaction.")
-        inputs.append({"id": f"email-{i}", "input": f"Subject: {subject}\nBody: {body}"})
-    if not inputs:
-        raise ValueError("Empty email file.")
-    return inputs
-
-
-def prepare(lines, folder=None):
-    rows, texts, counts = redact(lines, folder, labelled=True)
-    # A duplicate can bridge two threads. Union these before dropping any rows.
+    # Union before deduplication because a duplicate can connect different groups.
     parents = list(range(len(rows)))
     seen = {}
     unique = {}
+    inputs = []
     empty = 0
 
     def root(i):
@@ -169,30 +157,38 @@ def prepare(lines, folder=None):
             i = parents[i]
         return i
 
-    for i, (_, _, label, thread, original) in enumerate(rows):
-        subject, body = texts[2*i:2*i + 2]
-        if not (subject.strip() or body.strip()):
+    for i, (record, (_, label, keys)) in enumerate(zip(records, rows, strict=True)):
+        if not any(text.strip() for text in record.values()):
+            if mode == "predict":
+                raise DatasetError("An input is empty after preparation.")
             empty += 1
             continue
-        topic = PREFIX.sub("", subject).strip().casefold()
-        content = body.casefold()
-        key = (topic, content)
-        for kind, value in (("thread", thread), ("original", original), ("topic", topic), ("body", content)):
-            if value:
-                previous = seen.setdefault((kind, value), i)
-                parents[root(i)] = root(previous)
-        if key in unique:
-            if unique[key][1] != label:
-                raise ValueError("Conflicting labels after redaction. Review the source locally.")
+        text = record[fields[0]] if len(fields) == 1 else "\n".join(f"{k}: {v}" for k, v in record.items())
+        if mode == "predict":
+            inputs.append({"id": f"row-{i}", "input": text})
             continue
-        unique[key] = (i, label, f"Subject: {subject}\nBody: {body}")
-    examples = [{"input": text, "output": label, "group": f"g{root(i)}"} for i, label, text in unique.values()]
-    return {"examples": examples, "summary": {
-        "source_rows": len(rows), "retained": len(examples), "empty": empty,
+
+        for key in groups:
+            if key in record and record[key].strip():
+                keys.append((key, record[key].strip().casefold()))
+        identity = " ".join(text.split()).casefold()
+        for key in [*keys, (None, identity)]:
+            previous = seen.setdefault(key, i)
+            parents[root(i)] = root(previous)
+        if identity in unique:
+            if unique[identity][1].lower() != label.lower():
+                raise DatasetError("Conflicting labels for duplicate inputs after preparation.")
+            continue
+        unique[identity] = (i, label, text)
+
+    if mode == "predict":
+        return {"records": inputs, "summary": summary}
+    examples = [{"input": text, "output": label, **({"group": f"g{root(i)}"} if groups else {})}
+                for i, label, text in unique.values()]
+    return {"records": examples, "summary": {
+        **summary, "retained": len(examples), "empty": empty,
         "duplicates": len(rows) - len(examples) - empty,
-        "groups": len({e["group"] for e in examples}),
-        "labels": Counter(e["output"] for e in examples), "redactions": counts,
-        "detector": "piiranha+patterns" if folder else "patterns",
+        "groups": len({e["group"] for e in examples}) if groups else None,
     }}
 
 
@@ -200,21 +196,25 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--result", type=Path, required=True)
-    parser.add_argument("--unlabelled", action="store_true")
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--pii-model", type=Path)
-    mode.add_argument("--patterns-only", action="store_true")
+    parser.add_argument("--mode", choices=["prepare", "redact", "predict"], required=True)
+    parser.add_argument("--field", action="append", required=True)
+    parser.add_argument("--label-field")
+    parser.add_argument("--group-by", action="append", default=[])
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--pii-model", type=Path)
+    policy.add_argument("--patterns-only", action="store_true")
     args = parser.parse_args()
+    if args.mode == "redact" and not (args.pii_model or args.patterns_only):
+        parser.error("Redaction requires a detector or patterns.")
+    if args.mode == "prepare" and not args.label_field:
+        parser.error("A label field is required.")
     try:
         with args.input.open(encoding="utf-8-sig") as source:
-            result = (prediction_inputs if args.unlabelled else prepare)(source, args.pii_model)
+            result = prepare(source, fields=args.field, mode=args.mode, folder=args.pii_model,
+                             patterns=args.patterns_only, label_field=args.label_field, groups=args.group_by)
         with args.result.open("x", encoding="utf-8") as output:
             json.dump(result, output)
     except Exception as error:
-        # Never relay parser excerpts, model exceptions or input strings.
-        message = str(error)
-        if not (re.fullmatch(r"Invalid or oversized email at line \d+", message)
-                or message.startswith("Conflicting labels after redaction.")):
-            message = "Check the UTF-8 JSONL input and local detector files."
-        print("Email preparation failed. " + message, file=sys.stderr)
+        message = str(error) if isinstance(error, DatasetError) else "Check UTF-8 JSONL and local detector files."
+        print("Dataset preparation failed. " + message, file=sys.stderr)
         sys.exit(1)

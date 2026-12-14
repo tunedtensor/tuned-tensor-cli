@@ -27,7 +27,6 @@ import { isJsonMode, setJsonMode } from "./output.js";
 import { registerSpecCommands } from "./commands/spec.js";
 import { registerLocalCommands } from "./commands/local.js";
 import { registerAgentCommands } from "./commands/agent.js";
-import { registerTriageCommands } from "./commands/triage.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { createBackgroundRunExecutor, type BackgroundRunExecutor } from "./local-background-run-action.js";
 import { registerUpgradeCommand } from "./commands/upgrade.js";
@@ -342,7 +341,6 @@ export function createProgram(
     stderr: runtime.stderr ?? process.stderr,
   });
   registerSpecCommands(program, cwd);
-  registerTriageCommands(program, cwd);
   registerPipelineCommands(program);
   registerUpgradeCommand(program, {
     version,

@@ -32,7 +32,7 @@ export interface DecisionStepSpawnArgs {
 
 export type DecisionStepSpawn = (args: DecisionStepSpawnArgs) => Promise<void>;
 
-/** Keep a whole thread on one side. Ungrouped specs retain their exact prior split. */
+/** Keep each group on one side. Ungrouped specs retain their exact prior split. */
 export function splitDecisionExamples<T>(examples: T[], groups: Array<string | undefined>, seed: number) {
   if (!groups.some(Boolean)) return splitSpecExamples(examples, seed);
   const unique = [...new Set(groups)];
@@ -100,7 +100,7 @@ export function decisionQuestion(spec: LocalDecisionSpecFile): DecisionQuestion 
   return { ...spec.decision, instructions: buildSystemMessage(spec) };
 }
 
-function canonicalLabel(labels: string[], output: string): string {
+export function canonicalLabel(labels: string[], output: string): string {
   const normalized = output.trim().toLowerCase();
   const label = labels.find((candidate) => candidate.trim().toLowerCase() === normalized);
   if (!label) throw new Error(`Example output ${JSON.stringify(output)} is not a decision label (${labels.join(", ")}).`);

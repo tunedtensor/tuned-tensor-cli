@@ -1,3 +1,6 @@
+import { prepareDataset } from "./dataset-preparation.js";
+import { predictDecision, profileDecision } from "./decision-inference.js";
+import { benchmarkChallenger } from "./decision-challenger.js";
 import { verifyStoredModel, verifyActivationEvidence } from "./model-verification.js";
 import { inspectDatasetFile, prepareDatasetSplit, executeDatasetSplit } from "./dataset-split.js";
 import { pipelineForRunInput } from "../pipeline.js";
@@ -126,6 +129,9 @@ Commands:
   run [tunedtensor.json] [--config local-runner.json] [--dry-run] [--verbose] [--quiet]
   serve <model-id|active|base|foundation> [--config local-runner.json] [--host 127.0.0.1] [--port 8000]
   runs list|get|events|report|compare|audit [args] [--config local-runner.json]
+  runs benchmark <decision-run> [--batch-size 1]
+  models predict <decision-run> --input <data.jsonl>
+  datasets prepare|redact <data.jsonl> --output <path> [options]
   models list|get|verify|prefetch|verify-base|active|activate|rollback|serve [args] [--config local-runner.json]
   datasets inspect|split <data.jsonl> [--output directory --train .8 --validation .1 --test .1]
   datasets prefetch|verify [tunedtensor.json] [--repo org/name --training path ...]
@@ -261,11 +267,30 @@ const COMMAND_DEFINITIONS: Record<string, CliCommandDefinition> = {
   },
 };
 
+const TEXT_OPTIONS = [
+  { name: "--fields", value: "columns", description: "Comma-separated text columns in input order (default input)" },
+  { name: "--pii-model", value: "directory", description: "Mask sensitive text with patterns and a local Piiranha v1 model" },
+  { name: "--patterns-only", description: "Mask using patterns alone (limited coverage)" },
+];
+const BATCH_OPTION = { name: "--batch-size", value: "count", description: "Inputs per inference call, 1 to 256" };
+const OUTPUT_OPTION = { name: "--output", value: "path", description: "New file path (required, never overwritten)" };
+
 const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
   runs: {
-    description: "Inspect locally stored runs.",
+    description: "Inspect and benchmark locally stored runs.",
     defaultSubcommand: "list",
     subcommands: {
+      benchmark: {
+        usage: "tt runs benchmark <decision-run> [--batch-size 1 | --model name (--port number | --predictions file)]",
+        description: "Benchmark base and tuned decisions, or score a challenger on the same frozen holdout.",
+        options: [
+          BATCH_OPTION,
+          { name: "--model", value: "name", description: "Challenger model identifier" },
+          { name: "--port", value: "port", description: "Send holdout inputs to a local llama.cpp server on 127.0.0.1" },
+          { name: "--predictions", value: "path", description: "Import predictions bound to input IDs and digests" },
+          { name: "--save-predictions", value: "path", description: "Save local challenger predictions for replay" },
+        ], minPositionals: 1, maxPositionals: 1,
+      },
       list: { usage: "tt runs list [--config path]", description: "List local runs.", options: [CONFIG_OPTION], maxPositionals: 0 },
       get: { usage: "tt runs get <run-id> [--config path]", description: "Get a local run.", options: [CONFIG_OPTION], minPositionals: 1, maxPositionals: 1, missingPositionalsMessage: "runs get requires <run-id>" },
       events: { usage: "tt runs events <run-id> [--config path]", description: "List run events.", options: [CONFIG_OPTION], minPositionals: 1, maxPositionals: 1, missingPositionalsMessage: "runs events requires <run-id>" },
@@ -275,9 +300,19 @@ const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
     },
   },
   models: {
-    description: "Inspect, verify, prefetch, or serve local models.",
+    description: "Inspect, predict, verify, prefetch, or serve local models.",
     defaultSubcommand: "list",
     subcommands: {
+      predict: {
+        usage: "tt models predict <decision-run> --input <data.jsonl> [options]",
+        description: "Predict typed decisions with the saved question and checkpoint. Redaction is opt-in.",
+        options: [
+          { name: "--input", value: "path", description: "Local JSONL file (required)" },
+          ...TEXT_OPTIONS, BATCH_OPTION,
+          { name: "--min-confidence", value: "probability", description: "Abstain below this probability by returning a null decision" },
+          { name: "--fallback", value: "label", description: "Use this decision label when abstaining" },
+        ], minPositionals: 1, maxPositionals: 1,
+      },
       list: { usage: "tt models list [--config path]", description: "List local models.", options: [CONFIG_OPTION], maxPositionals: 0 },
       get: { usage: "tt models get <model-id> [--config path]", description: "Get a local model.", options: [CONFIG_OPTION], minPositionals: 1, maxPositionals: 1, missingPositionalsMessage: "models get requires <model-id>" },
       verify: {
@@ -331,9 +366,24 @@ const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
     },
   },
   datasets: {
-    description: "Inspect and split local chat JSONL, or download and verify Hugging Face datasets.",
+    description: "Prepare and redact JSONL, inspect and split chat data, or download and verify Hugging Face datasets.",
     defaultSubcommand: "prefetch",
     subcommands: {
+      redact: {
+        usage: "tt datasets redact <data.jsonl> --output <file> (--pii-model <dir> | --patterns-only) [options]",
+        description: "Write JSONL containing only the selected, masked text fields.",
+        options: [OUTPUT_OPTION, ...TEXT_OPTIONS], minPositionals: 1, maxPositionals: 1,
+      },
+      prepare: {
+        usage: "tt datasets prepare <data.jsonl> --spec <template> --output <new-spec> [options]",
+        description: "Replace a decision template's examples with deduplicated labelled text. Redaction is opt-in.",
+        options: [
+          { name: "--spec", value: "path", description: "Decision template with task, labels and training settings" },
+          OUTPUT_OPTION, ...TEXT_OPTIONS,
+          { name: "--label-field", value: "column", description: "Expected answer column (default output)" },
+          { name: "--group-by", value: "columns", description: "Keep rows sharing any of these comma-separated fields together" },
+        ], minPositionals: 1, maxPositionals: 1,
+      },
       inspect: {
         usage: "tt datasets inspect <data.jsonl>",
         description: "Validate local chat JSONL and report row count, hash, and bounded samples without changes.",
@@ -540,6 +590,19 @@ function datasetSourceFromArgv(argv: string[]) {
     ...splits,
     training: splits.training,
   };
+}
+
+function textSource(argv: string[], input: string) {
+  return {
+    input: resolve(input), fields: readOption(argv, "--fields"),
+    piiModel: readOption(argv, "--pii-model"), patternsOnly: hasFlag(argv, "--patterns-only"),
+  };
+}
+
+function batchSize(argv: string[], fallback: number) {
+  const size = readNumberOption(argv, "--batch-size") ?? fallback;
+  if (!Number.isInteger(size) || size < 1 || size > 256) throw new Error("--batch-size must be an integer from 1 to 256.");
+  return size;
 }
 
 function readNumberOption(argv: string[], name: string): number | undefined {
@@ -1253,6 +1316,17 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === "runs") {
     const subcommand = cli.subcommand!;
+    if (subcommand === "benchmark") {
+      const run = resolve(cli.positionals[0]!);
+      const model = readOption(argv, "--model");
+      const port = readOption(argv, "--port");
+      const predictions = readOption(argv, "--predictions");
+      const savePredictions = readOption(argv, "--save-predictions");
+      if (!model && !port && !predictions && !savePredictions) return printJson(await profileDecision(run, batchSize(argv, 1)));
+      if (!model) throw new Error("Provide --model to identify the challenger.");
+      if (readOption(argv, "--batch-size")) throw new Error("--batch-size only applies to local decision inference.");
+      return printJson(await benchmarkChallenger({ run, model, port, predictions, savePredictions }));
+    }
     const config = await configFromArgv(argv);
     const store = createLocalStore(config.storeRoot);
     if (subcommand === "list") return printJson(await store.listRuns());
@@ -1294,6 +1368,14 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === "datasets") {
     const subcommand = cli.subcommand!;
+    if (subcommand === "prepare" || subcommand === "redact") {
+      const output = readOption(argv, "--output");
+      if (!output) throw new Error("Provide --output for a new file.");
+      return printJson(await prepareDataset(subcommand, {
+        ...textSource(argv, cli.positionals[0]!), output: resolve(output),
+        spec: readOption(argv, "--spec"), labelField: readOption(argv, "--label-field"), groupBy: readOption(argv, "--group-by"),
+      }));
+    }
     if (subcommand === "inspect") return printJson(await inspectDatasetFile(cwd(), cli.positionals[0]!));
     if (subcommand === "split") {
       const numeric = (name: string, fallback: number) => readOption(argv, name) === undefined ? fallback : Number(readOption(argv, name));
@@ -1360,6 +1442,16 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === "models") {
     const subcommand = cli.subcommand!;
+    if (subcommand === "predict") {
+      const input = readOption(argv, "--input");
+      if (!input) throw new Error("Provide --input with a JSONL file.");
+      const threshold = readNumberOption(argv, "--min-confidence");
+      if (threshold !== undefined && (!Number.isFinite(threshold) || threshold < 0 || threshold > 1)) {
+        throw new Error("--min-confidence must be between 0 and 1.");
+      }
+      return printJson(await predictDecision(textSource(argv, input), resolve(cli.positionals[0]!), batchSize(argv, 8),
+        threshold, readOption(argv, "--fallback")));
+    }
     const modelInputPath = subcommand === "prefetch" || subcommand === "verify-base"
       ? resolve(cli.positionals[0] ?? DEFAULT_LOCAL_SPEC_PATH)
       : undefined;
