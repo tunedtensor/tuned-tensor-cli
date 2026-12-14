@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tt datasets redact` masks selected JSONL text fields locally. `tt datasets
+  prepare` fills a decision spec from labelled rows with optional grouping.
+- `tt models predict` applies a saved decision checkpoint. `tt runs benchmark`
+  measures warm inference or compares a challenger on the same holdout.
+- Decision specs support grouped holdouts and a separate evaluation batch
+  size. Reports include macro-F1, per-label precision and latency percentiles.
+
 ### Fixed
 
 - Workspace fingerprints now use exact file IDs. On Windows, NTFS file IDs

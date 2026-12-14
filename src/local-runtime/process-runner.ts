@@ -52,7 +52,7 @@ const decisionRuntimeHash = (() => {
   return hash.digest("hex").slice(0, 20);
 })();
 export const DECISION_PYTHON_ENVIRONMENT = pythonEnvironmentPath("uv-decision", decisionRuntimeHash);
-export type DecisionPythonEntrypoint = "train.py" | "evaluate.py" | "-c";
+export type DecisionPythonEntrypoint = "prepare_dataset.py" | "train.py" | "evaluate.py" | "-c";
 
 /** Build a command for the locked typed decision-model runtime. */
 export function buildDecisionPythonCommand(

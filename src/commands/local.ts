@@ -26,9 +26,9 @@ export const LOCAL_COMMAND_DESCRIPTIONS: Record<LocalCommandName, string> = {
   hardware: "Inventory this host and report what TT can train, fine-tune, or infer",
   validate: "Validate a local behavior spec without executing it",
   serve: "Serve a verified adapter, the active model, or the protected base",
-  runs: "Inspect locally stored runs",
-  models: "Inspect, verify, prefetch, or serve local models",
-  datasets: "Download or verify the Hugging Face dataset a spec trains on",
+  runs: "Inspect and benchmark locally stored runs",
+  models: "Inspect, predict, verify, prefetch, or serve local models",
+  datasets: "Prepare, redact, split or download datasets",
   assets: "List, locate, or verify downloaded Hugging Face datasets and models",
 };
 

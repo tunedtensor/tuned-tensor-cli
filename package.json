@@ -49,7 +49,9 @@
     "docs/spec-architecture.html",
     "examples/local-runtime/*.json",
     "examples/local-runtime/*.jsonl",
-    "examples/single-spec/**/*.json"
+    "examples/single-spec/**/*.json",
+    "examples/single-spec/**/*.py",
+    "examples/single-spec/**/README.md"
   ],
   "engines": {
     "node": ">=22.19.0"

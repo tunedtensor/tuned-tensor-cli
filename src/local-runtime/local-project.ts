@@ -413,6 +413,10 @@ export function validateBehaviorSpec(input: LocalRunInput): SpecValidation {
     }
   }
   if (input.kind === "decision-spec") {
+    const groups = input.spec.examples.map((row) => row.group);
+    if (groups.some(Boolean) && (groups.includes(undefined) || new Set(groups).size < 2)) {
+      errors.push("Grouped decision examples require a group on every row and at least two distinct groups.");
+    }
     const labels = decisionLabels(input.spec.decision);
     const normalized = new Map(labels.map((label) => [label.trim().toLowerCase(), label]));
     if (normalized.size !== labels.length) {

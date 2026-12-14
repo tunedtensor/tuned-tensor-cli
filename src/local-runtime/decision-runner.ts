@@ -12,6 +12,7 @@ import {
   type LocalDecisionSpecFile,
 } from "./contracts.js";
 import { buildSystemMessage } from "./dataset.js";
+import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
 import { resolveDecisionModel } from "./decision-models.js";
 import { compareEvalReports, deriveSampleSeed, splitSpecExamples } from "./evaluation.js";
 import {
@@ -31,13 +32,26 @@ export interface DecisionStepSpawnArgs {
 
 export type DecisionStepSpawn = (args: DecisionStepSpawnArgs) => Promise<void>;
 
+/** Keep each group on one side. Ungrouped specs retain their exact prior split. */
+export function splitDecisionExamples<T>(examples: T[], groups: Array<string | undefined>, seed: number) {
+  if (!groups.some(Boolean)) return splitSpecExamples(examples, seed);
+  const unique = [...new Set(groups)];
+  if (groups.length !== examples.length || unique.includes(undefined) || unique.length < 2) {
+    throw new Error("Grouped decision examples require a group on every row and at least two distinct groups.");
+  }
+  const held = new Set(splitSpecExamples(unique, seed).holdout);
+  return {
+    train: examples.filter((_, i) => !held.has(groups[i])),
+    holdout: examples.filter((_, i) => held.has(groups[i])),
+  };
+}
+
 /** Calibration-aware metrics a label accuracy alone would hide. */
-export interface DecisionMetrics {
-  accuracy: number;
+export interface DecisionMetrics extends ReturnType<typeof classificationMetrics> {
+  performance: ReturnType<typeof latencyMetrics>;
   log_loss: number;
   brier: number;
   mean_confidence: number;
-  per_label: Record<string, { support: number; correct: number; recall: number }>;
 }
 
 export interface DecisionStepResult {
@@ -47,7 +61,7 @@ export interface DecisionStepResult {
   report?: EvalReport;
   decision_metrics?: DecisionMetrics;
   training?: Record<string, unknown>;
-  comparison?: ReturnType<typeof compareEvalReports> & { log_loss_delta: number; brier_delta: number };
+  comparison?: ReturnType<typeof compareEvalReports> & { log_loss_delta: number; brier_delta: number; macro_f1_delta: number };
 }
 
 export interface DecisionPipelineResult {
@@ -86,14 +100,14 @@ export function decisionQuestion(spec: LocalDecisionSpecFile): DecisionQuestion 
   return { ...spec.decision, instructions: buildSystemMessage(spec) };
 }
 
-function canonicalLabel(labels: string[], output: string): string {
+export function canonicalLabel(labels: string[], output: string): string {
   const normalized = output.trim().toLowerCase();
   const label = labels.find((candidate) => candidate.trim().toLowerCase() === normalized);
   if (!label) throw new Error(`Example output ${JSON.stringify(output)} is not a decision label (${labels.join(", ")}).`);
   return label;
 }
 
-async function readPredictions(path: string, ids: string[], labels: string[]): Promise<Prediction[]> {
+export async function readDecisionPredictions(path: string, ids: string[], labels: string[]): Promise<Prediction[]> {
   const rows = (await readFile(path, "utf8")).split("\n").filter((line) => line.trim())
     .map((line) => JSON.parse(line) as Prediction);
   if (rows.length !== ids.length || new Set(rows.map((row) => row.id)).size !== rows.length) {
@@ -139,14 +153,14 @@ export function scoreDecisionPredictions(args: {
   predictions: Prediction[];
   outputPath: string;
   sampleSeed: number;
+  batchSize?: number;
 }): { report: EvalReport; metrics: DecisionMetrics } {
   if (args.predictions.length !== args.examples.length) {
     throw new Error("Decision prediction count must match the evaluation examples.");
   }
   for (const prediction of args.predictions) validatePrediction(prediction, args.labels);
-  const perLabel: DecisionMetrics["per_label"] = Object.fromEntries(
-    args.labels.map((label) => [label, { support: 0, correct: 0, recall: 0 }]),
-  );
+  const quality = classificationMetrics(args.labels, args.examples.map(row => row.output), args.predictions.map(row => row.prediction));
+  const performance = latencyMetrics(args.predictions.map(row => row.latency_ms), args.batchSize ?? 1);
   let logLoss = 0;
   let brier = 0;
   let confidence = 0;
@@ -160,9 +174,6 @@ export function scoreDecisionPredictions(args: {
       return sum + ((prediction.probabilities[label] ?? 0) - target) ** 2;
     }, 0);
     confidence += prediction.confidence;
-    const entry = perLabel[example.output]!;
-    entry.support += 1;
-    if (passed) entry.correct += 1;
     return {
       prompt: example.input,
       expected: example.output,
@@ -174,10 +185,9 @@ export function scoreDecisionPredictions(args: {
       scored_by: "exact_match" as const,
     };
   });
-  for (const entry of Object.values(perLabel)) entry.recall = entry.support ? entry.correct / entry.support : 0;
   const total = results.length;
   const mean = (value: number) => (total ? value / total : 0);
-  const accuracy = mean(results.filter((result) => result.passed).length);
+  const { accuracy } = quality;
   const report = evalReportSchema.parse({
     kind: args.kind,
     model_id: args.modelId,
@@ -199,11 +209,11 @@ export function scoreDecisionPredictions(args: {
   return {
     report,
     metrics: {
-      accuracy,
+      ...quality,
+      performance,
       log_loss: mean(logLoss),
       brier: mean(brier),
       mean_confidence: mean(confidence),
-      per_label: perLabel,
     },
   };
 }
@@ -309,7 +319,8 @@ export async function runDecisionPipeline(args: {
     output: canonicalLabel(labels, example.output),
   }));
   const seed = deriveSampleSeed(args.spec.id ?? args.spec.name);
-  const split = splitSpecExamples(examples, seed);
+  const groups = args.spec.examples.map((row) => row.group);
+  const split = splitDecisionExamples(examples, groups, seed);
   if (!split.train.length || !split.holdout.length) {
     throw new Error("Decision runs need at least one training and one held-out example.");
   }
@@ -384,6 +395,7 @@ export async function runDecisionPipeline(args: {
         ...(tuned ? {} : { revision: model.revision }),
         question,
         inputs_path: evalInputsPath,
+        batch_size: hp.eval_batch_size ?? 16,
         output_path: predictionsPath,
         metrics_path: metricsPath,
         device,
@@ -397,9 +409,10 @@ export async function runDecisionPipeline(args: {
         modelId: modelDir ? fileUri(modelDir) : model.id,
         labels,
         examples: split.holdout,
-        predictions: await readPredictions(predictionsPath, evalIds, labels),
+        predictions: await readDecisionPredictions(predictionsPath, evalIds, labels),
         outputPath: reportPath,
         sampleSeed: seed,
+        batchSize: hp.eval_batch_size ?? 16,
       });
       await writePrivateJson(reportPath, { ...scored.report, decision_metrics: scored.metrics });
       reports.set(step.id, scored);
@@ -413,6 +426,7 @@ export async function runDecisionPipeline(args: {
     if (!before || !after) throw new Error(`Step ${step.id} needs both evaluation reports.`);
     const comparison = {
       ...compareEvalReports(before.report, after.report),
+      macro_f1_delta: after.metrics.macro_f1 - before.metrics.macro_f1,
       log_loss_delta: after.metrics.log_loss - before.metrics.log_loss,
       brier_delta: after.metrics.brier - before.metrics.brier,
     };

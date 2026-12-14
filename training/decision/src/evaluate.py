@@ -6,9 +6,11 @@ which joins these predictions to trusted expected outputs before scoring.
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from typing import Any
 
 import numpy as np
+import torch
 
 from common import QUESTION_ID, load_agent, load_config, option_labels, pick_device, read_jsonl, write_json, write_jsonl
 
@@ -28,8 +30,8 @@ def predict_rows(agent, question: dict[str, Any], rows: list[dict[str, Any]], ba
         batch = rows[start:start + batch_size]
         began = time.perf_counter()
         results = agent.predict_batch([row["input"] for row in batch], {QUESTION_ID: question}, batch_size=batch_size)
-        latency_ms = int(round((time.perf_counter() - began) * 1000 / max(1, len(batch))))
-        for row, result in zip(batch, results):
+        latency_ms = (time.perf_counter() - began) * 1000 / len(batch)
+        for row, result in zip(batch, results, strict=True):
             distribution = answer_distribution(question, result["answers"][QUESTION_ID])
             labels = list(distribution)
             values = np.array([distribution[label] for label in labels])
@@ -53,7 +55,20 @@ def main() -> None:
     began = time.perf_counter()
     agent, checkpoint = load_agent(config["model"], config.get("revision"), device)
     load_seconds = time.perf_counter() - began
-    predictions = predict_rows(agent, config["question"], rows, int(config.get("batch_size", 16)))
+    batch_size = int(config.get("batch_size", 16))
+    if not rows or batch_size < 1:
+        raise ValueError("Expected nonempty evaluation data and positive batch size.")
+    # predict_batch returns Python probabilities, synchronizing device work.
+    warmup = rows[:batch_size]
+    # A disabled outer scope preserves Laya's own autocast policy while
+    # reusing the read-only CUDA weight casts across calls on the same agent.
+    cache = bool(config.get("cache_casts")) and agent.device.type == "cuda" and agent.amp_enabled
+    with torch.autocast("cuda", enabled=False) if cache else nullcontext():
+        for _ in range(3):
+            predict_rows(agent, config["question"], warmup, batch_size)
+        began = time.perf_counter()
+        predictions = predict_rows(agent, config["question"], rows, batch_size)
+        elapsed = time.perf_counter() - began
     write_jsonl(config["output_path"], predictions)
     write_json(config["metrics_path"], {
         "ok": True,
@@ -62,6 +77,11 @@ def main() -> None:
         "checkpoint_dir": str(checkpoint),
         "device": str(agent.device),
         "rows": len(predictions),
+        "warmup_batches": 3,
+        "cache_casts": cache,
+        "batch_size": batch_size,
+        "elapsed_seconds": elapsed,
+        "rows_per_second": len(predictions) / elapsed,
         "load_seconds": round(load_seconds, 3),
     })
 
