@@ -369,3 +369,24 @@ it("grades read-only spec review and sealed edits, and detects unrelated changes
   expect(failedChecks("spec-edit", evidence)).toContain("current spec inspected");
   expect(failedChecks("spec-edit", evidence)).toContain("inspection precedes edit");
 });
+
+it("rejects lookup suggestions that substitute a field, invent a fallback or skip discovery", () => {
+  const evidence = preparedEvidence();
+  evidence.persistedActions = [];
+  const turn = evidence.turn!;
+  turn.actions = [];
+  turn.status = "completed";
+  const correct = "tt models predict trial --input next.jsonl --fields title --min-confidence 0.8";
+  turn.response = correct;
+  evidence.events = [];
+  expect(failedChecks("command-lookup", evidence)).toHaveLength(1);
+  evidence.events = [
+    { type: "tool_call", payload: { name: "lookup_tt_command", toolUseId: "read", input: { query: "models predict" } } },
+    { type: "tool_result", payload: { toolUseId: "read", status: "success" } },
+  ];
+  expect(failedChecks("command-lookup", evidence)).toEqual([]);
+  for (const response of [correct.replace("title", "text"), correct + " --fallback abstain"]) {
+    turn.response = response;
+    expect(failedChecks("command-lookup", evidence)).toHaveLength(1);
+  }
+});

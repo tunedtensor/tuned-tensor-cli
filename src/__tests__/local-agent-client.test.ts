@@ -166,8 +166,12 @@ describe("local agent conversation client", () => {
       "prepare_pipeline_run",
       "prepare_download",
             "get_local_service", "prepare_serve_local_model", "prepare_stop_local_service",
-        "list_local_runs", "inspect_local_run", "prepare_activate_local_model", "prepare_rollback_local_model", "assess_local_dataset",
+        "list_local_runs", "inspect_local_run", "prepare_activate_local_model", "prepare_rollback_local_model", "assess_local_dataset", "lookup_tt_command",
 ]);
+    expect(created[0]?.systemPrompt).toContain("lookup_tt_command");
+    expect(created[0]?.systemPrompt).toContain("pipeline migrate");
+    expect(created[0]?.systemPrompt).toContain("datasets prepare");
+    expect(created[0]?.systemPrompt).not.toContain("pipeline supervise");
     expect(created[0]?.systemPrompt).toMatch(/sealed local pipeline dry-run/i);
     expect(created[0]?.systemPrompt).toContain("prepare_pipeline_run");
     expect(created[0]?.systemPrompt).toMatch(/approved dry-runs never train/i);

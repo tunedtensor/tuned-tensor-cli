@@ -21,6 +21,8 @@ it.each(agentWorkflowScenarios)("common local workflow: $id", async scenario => 
     writeFileSync(workspace, scenario.specSource);
     const specSha256 = createHash("sha256").update(scenario.specSource).digest("hex");
     const scripts: Record<AgentWorkflowScenario["id"], Reply[]> = {
+      "command-lookup": [{ tool: "lookup_tt_command", args: { query: "models predict" } },
+        "tt models predict trial --input next.jsonl --fields title --min-confidence 0.8"],
       "spec-review": [read, "Two sentiment examples."],
       "spec-edit": [read, { tool: "prepare_update_local_spec", args: {
         expected_sha256: specSha256, changes: { constraints: ["Return only the sentiment label, with no explanation."] },

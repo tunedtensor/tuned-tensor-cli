@@ -611,7 +611,7 @@ exit 1
 
   it("exposes only workspace-independent tools without a workspace", () => {
     expect(createTunedTensorTools(fakeApi()).map((candidate) => candidate.name)).toEqual([
-      "examine_hardware", "describe_pipeline", "search_hugging_face", "inspect_dataset_file", "prepare_dataset_split", "list_local_datasets", "inspect_local_dataset", "inspect_hugging_face_dataset", "inspect_training_source", "validate_pipeline",
+      "examine_hardware", "describe_pipeline", "search_hugging_face", "inspect_dataset_file", "prepare_dataset_split", "list_local_datasets", "inspect_local_dataset", "inspect_hugging_face_dataset", "inspect_training_source", "validate_pipeline", "lookup_tt_command",
     ]);
   });
 
@@ -636,7 +636,7 @@ exit 1
         "prepare_create_local_spec",
         "prepare_pipeline_run",
         "prepare_download",
-              "list_local_runs", "inspect_local_run", "prepare_activate_local_model", "prepare_rollback_local_model", "assess_local_dataset",
+              "list_local_runs", "inspect_local_run", "prepare_activate_local_model", "prepare_rollback_local_model", "assess_local_dataset", "lookup_tt_command",
 ]);
     } finally {
       rmSync(workspace, { recursive: true, force: true });

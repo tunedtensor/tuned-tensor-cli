@@ -116,7 +116,8 @@ tt                       # open the conversational terminal
 › Dry-run the pipeline
 ```
 
-The agent shows each proposed change or run, and you press `y` to approve or
+The agent can look up the commands and flags in your installed TT build.
+It shows each proposed change or run, and you press `y` to approve or
 `n` to reject. Commands such as `runs list` work without a provider.
 See [the conversational agent](docs/agent.md).
 

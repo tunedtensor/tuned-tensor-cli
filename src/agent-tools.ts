@@ -1,3 +1,4 @@
+import { lookupCommand } from "./agent-commands.js";
 import { TRAINING_MODELS } from "./local-runtime/model-registry.js";
 import type { AgentLocalServer } from "./agent-local-server.js";
 import { listProjectRuns, inspectProjectReport, prepareProjectModelAction } from "./agent-local-models.js";
@@ -519,7 +520,7 @@ export function createTunedTensorTools(
           engine,
           scope: { execution: "local", devices: ["cpu", "mps", "cuda"] },
           canonical: canonicalPipeline("local"),
-          data: "Use labeled decision examples and typed criteria. Adapter dataset_prebuilt and datasets prefetch do not apply.",
+          data: "Use labelled examples and typed criteria. Look up datasets prepare to populate a decision spec from JSONL. Use datasets redact for standalone masking. Adapter dataset_prebuilt does not apply.",
           models: DECISION_MODELS.map((model) => ({ id: model.id, revision: model.revision, parameters: model.parameters, license: model.license })),
           spec: "engine \"decision\", base_model, decision {type: choice|noul|score, criteria}; example outputs are labels (choice keys, true/false, or score level indices). system_prompt, guidelines and constraints become the question instructions.",
           commands: {
@@ -528,7 +529,7 @@ export function createTunedTensorTools(
             dry_run: "tt pipeline run --dry-run --spec tunedtensor.json",
             run: "tt pipeline run --spec tunedtensor.json",
           },
-          note: "Runs locally on CPU, Apple MPS or CUDA; runtime.gpu (AWS) is not used. The tuned model directory loads in Python with laya.load(<model_dir>). To host it, the user can deploy that directory on infrastructure they own; see docs/local-runtime/hosting.md.",
+          note: "Runs locally on CPU, Apple MPS or CUDA; runtime.gpu (AWS) is not used. Look up models predict for inference and runs benchmark for holdout comparisons. The tuned model directory loads in Python with laya.load(<model_dir>). To host it, the user can deploy that directory on infrastructure they own; see docs/local-runtime/hosting.md.",
           ...(host ? { host } : {}),
         };
       }
@@ -1018,5 +1019,13 @@ export function createTunedTensorTools(
     )] : []),
   ] : [];
 
-  return [...localReads, ...localMutations, ...background, ...modelTools];
+  const tools = [...localReads, ...localMutations, ...background, ...modelTools];
+  const available = new Set(tools.map(tool => tool.name));
+  tools.push(define(
+    "lookup_tt_command", "Look up TT command",
+    "Read installed TT syntax, flags and related agent tools. Omit query for all paths, search by keyword or flag, or give an exact path like 'pipeline run'. Never executes a command.",
+    Type.Object({ query: Type.Optional(Type.String({ maxLength: 160 })) }, { additionalProperties: false }),
+    async ({ query }) => lookupCommand(query, available),
+  ));
+  return tools;
 }

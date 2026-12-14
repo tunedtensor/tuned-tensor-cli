@@ -4,8 +4,11 @@ import { isJsonMode, printJson } from "../output.js";
 import { sanitizeTerminalText } from "../terminal-markdown.js";
 import { SPEC_SECTIONS, renderSpecView, resolveSpecSection } from "../spec-view.js";
 
+const REVIEW_OPERATIONS = ["show", "validate", "diff", "history"];
+export const SPEC_OPERATIONS = ["view", ...REVIEW_OPERATIONS];
+
 export async function reviewSpec(workspaceRoot: string, operation = "show", specPath = "tunedtensor.json") {
-  if (!["show", "validate", "diff", "history"].includes(operation)) {
+  if (!REVIEW_OPERATIONS.includes(operation)) {
     throw new Error("Usage: spec [show|validate|diff|history] [path/to/tunedtensor.json]");
   }
 
@@ -57,7 +60,7 @@ export async function reviewSpec(workspaceRoot: string, operation = "show", spec
 
 export function registerSpecCommands(program: Command, cwd: string) {
   program.command("spec").description("Review the local behavior spec, validation, changes and history")
-    .argument("[operation]", `show, view, validate, diff, history, or a section (${SPEC_SECTIONS.join(", ")})`, "show")
+    .argument("[operation]", `${SPEC_OPERATIONS.join(", ")}, or a section (${SPEC_SECTIONS.join(", ")})`, "show")
     .argument("[path]", "Workspace-relative tunedtensor.json", "tunedtensor.json")
     .action(async (operation: string, path: string) => {
       const section = resolveSpecSection(operation);

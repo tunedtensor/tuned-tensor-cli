@@ -14,6 +14,29 @@ project, derive the canonical pipeline from `tunedtensor.json`, present the
 resolved plan, and prepare a sealed dry-run for `/approve`. Workflow commands
 such as `runs list` and `doctor` work immediately without any credentials.
 
+## Finding the right command
+
+Every conversation starts with a compact index of public commands from
+the installed build. The agent can use `lookup_tt_command` to search by
+keyword or flag and inspect a specific command's usage, options, defaults
+and related agent tools. This also works when resuming an older thread.
+No extra setup or web search is needed.
+
+Try asking “Which commands accept `--pii-model`?” or “How do I predict
+from the `title` field of `next.jsonl` using the run in `trial` and abstain
+below 0.8 confidence?” For example, the latter uses
+
+```sh
+tt models predict trial --input next.jsonl --fields title --min-confidence 0.8
+```
+
+Lookup reads command definitions only. It cannot run commands, inspect
+project files or approve actions. For supported tasks the agent uses its
+existing tools and approval flow. For a CLI-only operation it gives you
+a command to review and run directly. Check filenames, field names and
+values before running a suggestion. You can also use `/help` or press Tab
+to browse the same catalog without a model.
+
 ## Local inference
 
 Start an OpenAI-compatible server on your machine with a tool-capable model.
