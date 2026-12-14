@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `tt triage` prepares labelled email locally, recommends inbox actions,
+  benchmarks warm inference and compares a local model or saved predictions.
+- Decision specs support grouped holdouts and a separate evaluation batch
+  size. Reports include macro-F1, per-label precision and latency percentiles.
+
 ### Fixed
 
 - Workspace fingerprints now use exact file IDs. On Windows, NTFS file IDs

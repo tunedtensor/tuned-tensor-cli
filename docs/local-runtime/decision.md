@@ -18,6 +18,9 @@ adapter runtime. Native Windows training is not yet end-to-end certified;
 Intel macOS and Windows ARM64 have no compatible packaged PyTorch wheel.
 See the [platform guidance](../hardware.md) for setup and memory caveats.
 
+For a five-action inbox example with local redaction and model comparison,
+see [email triage](email-triage.md).
+
 ## Spec
 
 ```json
@@ -67,6 +70,7 @@ Optional `hyperparameters`:
 | `n_epochs` | 3 | Passes over the training split |
 | `learning_rate` | 2e-5 | AdamW learning rate, linear warmup and decay |
 | `batch_size` | 8 | Examples per optimizer step |
+| `eval_batch_size` | 16 | Evaluation examples per call. Use 1 for request latency |
 | `freeze_encoder` | `false` | Train only the decision head (faster, usually less accurate) |
 | `shuffle_options` | `true` | Shuffle option order per row so the head learns meaning, not position |
 | `seed` | 0 | Training seed |
@@ -86,12 +90,17 @@ tt pipeline run --spec tunedtensor.json
 The pipeline is the adapter recipe: `baseline` evaluates the pinned base model,
 `train` fine-tunes it, `candidate` evaluates the tuned model and `compare`
 pairs the two. TT splits the spec examples once with a seed derived from the
-spec `id` (20% held out, at least one). Training sees only the training split.
+spec `id` or name (20% held out, at least one). Optional example `group`
+strings keep related examples together. Assign every example a group and
+use at least two groups. TT samples groups instead of rows in this mode.
+Training sees only the training split.
 The evaluator receives held-out IDs and inputs only; Node joins its predictions
 to the expected labels and scores them.
 
-Each evaluation reports accuracy, log-loss and Brier score of the expected
-label, mean confidence and per-label recall. The comparison adds improved and
+Each evaluation reports accuracy, macro-F1, log-loss, multiclass Brier
+score, mean confidence and per-label precision, recall and F1. Timing
+excludes three warm-up batches. p50 and p95 are amortized per row when
+batching and represent request latency at batch size one. The comparison adds improved and
 regressed examples and the log-loss and Brier deltas. Because Laya answers
 zero-shot from the label descriptions, the baseline is a real model, not an
 empty one: the report shows what fine-tuning added on top of the descriptions.

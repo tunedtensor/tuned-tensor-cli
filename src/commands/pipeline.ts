@@ -141,7 +141,7 @@ function printDecisionSummary(result: Awaited<ReturnType<typeof runDecisionPipel
   for (const step of result.steps) {
     if (step.decision_metrics) {
       const metrics = step.decision_metrics;
-      console.log(`${step.id.padEnd(12)} accuracy ${percent(metrics.accuracy)}  log-loss ${metrics.log_loss.toFixed(3)}  brier ${metrics.brier.toFixed(3)}  (${step.report?.total ?? 0} held-out)`);
+      console.log(`${step.id.padEnd(12)} accuracy ${percent(metrics.accuracy)}  macro-F1 ${metrics.macro_f1.toFixed(3)}  p95 ${metrics.performance.p95_ms.toFixed(2)} ms (${metrics.performance.timing})  log-loss ${metrics.log_loss.toFixed(3)}  brier ${metrics.brier.toFixed(3)}  (${step.report?.total ?? 0} held-out)`);
     }
     if (step.comparison) {
       const comparison = step.comparison;

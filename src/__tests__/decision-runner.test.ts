@@ -263,9 +263,10 @@ describe("decision pipeline runner", () => {
     expect(report.pass_rate).toBe(0.5);
     expect(metrics.log_loss).toBeCloseTo((-Math.log(0.75) - Math.log(0.4)) / 2);
     expect(metrics.brier).toBeCloseTo(((0.25 ** 2 + 0.25 ** 2) + (0.6 ** 2 + 0.6 ** 2)) / 2);
-    expect(metrics.per_label).toEqual({
+    expect(metrics.macro_f1).toBeCloseTo(1/3);
+    expect(metrics.per_label).toMatchObject({
       no: { support: 1, correct: 0, recall: 0 },
-      yes: { support: 1, correct: 1, recall: 1 },
+      yes: { support: 1, predicted: 2, correct: 1, recall: 1, precision: 0.5 },
     });
   });
 });

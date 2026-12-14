@@ -555,6 +555,7 @@ export const decisionHyperparametersSchema = z.object({
   n_epochs: z.number().int().min(1).max(50).optional(),
   learning_rate: z.number().positive().max(1).optional(),
   batch_size: z.number().int().min(1).max(256).optional(),
+  eval_batch_size: z.number().int().min(1).max(256).optional(),
   /** Train only the decision head; faster on CPU, usually less accurate. */
   freeze_encoder: z.boolean().optional(),
   /** Shuffle option order per training row so the head learns meaning, not position. */
@@ -566,6 +567,9 @@ export const decisionHyperparametersSchema = z.object({
 export const localDecisionSpecFileSchema = behaviorSpecSchema.extend({
   ...projectWorkflowFields,
   engine: z.literal("decision"),
+  examples: z.array(behaviorSpecExampleSchema.extend({
+    group: z.string().trim().min(1).optional(),
+  })).default([]),
   id: z.string().uuid().optional(),
   // Refine first: a union member must report an issue, not throw, for other engines' specs.
   base_model: z.string()
