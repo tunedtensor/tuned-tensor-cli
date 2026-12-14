@@ -101,8 +101,13 @@ definitions in `src/local-runtime/cli-definitions.ts`. Agent lookup, shell
 help and completion read the same metadata. Include informative descriptions,
 option values and defaults. `src/__tests__/agent-commands.test.ts` checks
 coverage and verifies that hidden commands stay internal. For a matching
-agent capability, add a hint in `src/agent-commands.ts`. Only an explicitly
-registered tool supplies execution authority.
+agent capability, add a hint in `src/agent-commands.ts`. Give each public path exactly one
+execution policy. Use `src/agent-command-routes.ts` for operations that
+already have a dedicated approval flow. For other commands define the
+allowed argument types and effects in `src/agent-command-action.ts`.
+Discovery alone grants no execution permission. Run
+`npx vitest run src/__tests__/agent-command-action.test.ts` to exercise
+policy coverage, stale approvals, rejection, replay and continuation.
 
 ## Real agent evaluation
 

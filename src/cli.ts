@@ -190,13 +190,18 @@ export async function runSelfCommand(
     const child = spawn(process.execPath, [entrypoint, ...(options.captureJson ? ["--json"] : []), ...args], {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: options.captureJson ? ["inherit", "pipe", "inherit"] : "inherit",
+      stdio: options.captureJson ? ["ignore", "pipe", "inherit"] : "inherit",
       detached: process.platform !== "win32",
     });
     let stdout = "";
+    let capturedBytes = 0;
+    const maxBytes = 32 * 1024 * 1024;
     if (options.captureJson) {
       child.stdout!.setEncoding("utf8");
-      child.stdout!.on("data", (chunk: string) => { stdout += chunk; });
+      child.stdout!.on("data", (chunk: string) => {
+        capturedBytes += Buffer.byteLength(chunk);
+        if (capturedBytes <= maxBytes) stdout += chunk;
+      });
     }
     const forwardSignal = (signal: NodeJS.Signals) => {
       // The child command may own another process subtree. Translate a
@@ -233,6 +238,10 @@ export async function runSelfCommand(
     });
     child.once("close", (exitCode, signal) => {
       cleanup();
+      if (capturedBytes > maxBytes) {
+        reject(new Error("TT output exceeded 32 MiB. Use a smaller input batch."));
+        return;
+      }
       const signalNumber = signal ? osConstants.signals[signal] : undefined;
       resolve({
         exitCode: exitCode ?? (

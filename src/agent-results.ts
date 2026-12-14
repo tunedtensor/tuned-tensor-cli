@@ -10,6 +10,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 export function approvedResultForModel(operation: string | undefined, output: unknown): Record<string, unknown> | undefined {
   const value = record(output);
   if (!value) return undefined;
+  if (operation === "execute_tt_command") return { operation, command: value.command, saved: value.saved, summary: value.summary };
   if (operation === "split_local_dataset") {
     return { operation, source: value.source, source_sha256: value.source_sha256, counts: value.counts, dataset_prebuilt: value.dataset_prebuilt, note: value.note };
   }
@@ -41,5 +42,8 @@ export function approvedResultsNote(actions: AgentAction[]) {
       result: action.result,
     });
   });
-  return { pending, text: `[Action outcomes, recorded by tt]\n${outcomes.join("\n")}\nThese are historical action outcomes. Read the current spec before describing its current contents or proposing another edit.` };
+  const guidance = pending.every(action => action.operation === "execute_tt_command")
+    ? "Do not repeat completed commands. Preserve the original paths and field names in any next step."
+    : "These are historical action outcomes. Read the current spec before describing its current contents or proposing another edit.";
+  return { pending, text: `[Action outcomes, recorded by tt]\n${outcomes.join("\n")}\n${guidance}` };
 }

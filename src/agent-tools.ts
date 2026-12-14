@@ -1,3 +1,5 @@
+import { routeProtectedCommand } from "./agent-command-routes.js";
+import { prepareCommand } from "./agent-command-action.js";
 import { lookupCommand } from "./agent-commands.js";
 import { TRAINING_MODELS } from "./local-runtime/model-registry.js";
 import type { AgentLocalServer } from "./agent-local-server.js";
@@ -1020,6 +1022,23 @@ export function createTunedTensorTools(
   ] : [];
 
   const tools = [...localReads, ...localMutations, ...background, ...modelTools];
+  if (workspaceRoot) tools.push(define(
+    "prepare_tt_command", "Prepare TT command",
+    "Propose one public TT operation for approval. command is the exact path without tt, e.g. 'datasets prepare'. args is an array of individual arguments, separating flags from values. Example args for datasets redact: [\"rows.jsonl\",\"--fields\",\"title,body\",\"--patterns-only\",\"--output\",\"clean.jsonl\"]. Use workspace-relative paths. For prediction use command 'models predict', args ['trial','--input','clean.jsonl','--fields','title,body'] and top-level save_as 'labels.json'. Copy the full run directory. Never pass credentials or shell syntax.",
+    Type.Object({
+      command: Type.String({ minLength: 1, maxLength: 80 }),
+      args: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 512 }), { maxItems: 48 })),
+      save_as: Type.Optional(Type.String({ maxLength: 512, description: "A new workspace .json file for command results. For models predict and runs benchmark use this instead of --output or --json." })),
+    }, { additionalProperties: false }),
+    async (input, signal) => {
+      const routed = await routeProtectedCommand(input, tools, signal);
+      if (routed) return routed;
+      const prepared = await prepareCommand(workspaceRoot, input);
+      const action = proposal("execute_tt_command", "Run tt " + input.command, prepared.preview.notice, prepared.data, prepared.preview);
+      action.risk = "high";
+      return api.propose(action);
+    },
+  ));
   const available = new Set(tools.map(tool => tool.name));
   tools.push(define(
     "lookup_tt_command", "Look up TT command",

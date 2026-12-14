@@ -6,6 +6,9 @@
 
 - The agent, shell help and completion share the public commands registered
   by the installed CLI. The agent looks up flags and related tools on demand.
+- Agents can execute reviewed TT commands and resume a multi-step request
+  after approval. Each command needs its own approval. Training, downloads,
+  serving and model changes keep their dedicated checks.
 - `tt datasets redact` masks selected JSONL text fields locally. `tt datasets
   prepare` fills a decision spec from labelled rows with optional grouping.
 - `tt models predict` applies a saved decision checkpoint. `tt runs benchmark`

@@ -1,3 +1,4 @@
+import { commandPolicies } from "./agent-command-action.js";
 import { COMMAND_CATALOG, GLOBAL_OPTIONS } from "./command-catalog.js";
 import { COMMAND_GROUPS } from "./local-runtime/cli-definitions.js";
 
@@ -41,11 +42,16 @@ export function lookupCommand(query: string | undefined, available: ReadonlySet<
   const entry = COMMAND_CATALOG.find(item => item.path === key || item.aliases?.includes(key));
   if (entry) {
     const { path, description, usage, options, aliases } = entry;
+    const policy = available.has("prepare_tt_command") ? commandPolicies.get(path) : undefined;
     return {
       path, description, usage, arguments: entry.arguments, options,
       ...(aliases?.length ? { aliases } : {}),
       global_options: GLOBAL_OPTIONS,
-      related_tools: (relatedTools.get(path) ?? []).filter(name => available.has(name)),
+      related_tools: [...(relatedTools.get(path) ?? []), ...(policy ? ["prepare_tt_command"] : [])].filter(name => available.has(name)),
+      ...(policy ? { agent_execution: {
+        command: path, allowed_flags: Object.keys(policy.flags ?? {}),
+        ...(path !== "shell" ? { save_as: "Optional new JSON result file. A top-level tool parameter outside args." } : {}),
+      } } : {}),
     };
   }
 

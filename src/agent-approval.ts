@@ -1,3 +1,4 @@
+import { executeCommand, validateCommand } from "./agent-command-action.js";
 import { z } from "zod";
 import type { AgentLocalServer } from "./agent-local-server.js";
 import { validateProjectModelAction, executeProjectModelAction, buildProjectModelLaunch } from "./agent-local-models.js";
@@ -150,7 +151,12 @@ export async function preflightPreparedAction(
   if (action.status !== "proposed") {
     throw new Error(`Action ${action.id} is not proposed and cannot be approved.`);
   }
-  if (action.operation === "serve_local_model") {
+  if (action.operation === "execute_tt_command") {
+    if (!options.workspaceRoot || !options.runPipelineCommand) throw new Error("No local TT runner.");
+    if (args(action).workspace !== await fingerprintWorkspace(await canonicalWorkspace(options.workspaceRoot))) {
+      throw new PreparedActionWorkspaceMismatchError("Return to the original workspace to review this command.");
+    }
+  } else if (action.operation === "serve_local_model") {
     if (!options.workspaceRoot || !options.localServer) throw new Error("Local serving is unavailable.");
     const input = serveArguments.parse(args(action));
     await buildProjectModelLaunch(options.workspaceRoot, input.selection, input.port);
@@ -236,6 +242,13 @@ export async function approvePreparedAction(
     const input = args(action);
 
     switch (action.operation) {
+      case "execute_tt_command": {
+        const { workspaceRoot, runPipelineCommand } = options;
+        if (!workspaceRoot || !runPipelineCommand) throw new Error("No local TT runner.");
+        const prepared = await validateCommand(workspaceRoot, action);
+        execute = () => executeCommand(prepared, runPipelineCommand, options.signal);
+        break;
+      }
       case "serve_local_model": {
         const { workspaceRoot, localServer } = options;
         if (!workspaceRoot || !localServer) throw new Error("Local serving is unavailable.");
