@@ -1,68 +1,36 @@
 import chalk from "chalk";
 
-/**
- * The TT mark: the Tuned Tensor logo's 3×3 tensor grid, with a purple
- * diagonal (light to dark) flanked by slate tiles. Each tile is 2×2
- * half-block pixels with a one-pixel gap, so the mark stays square in a
- * terminal. Terminals without color get a plain-character version.
- */
-export const MASCOT_NAME = "tt";
+// The four-plane TT outline sampled on a 16 × 16 dot grid. Use the
+// terminal foreground so the mark works on light and dark backgrounds.
+export const MASCOT_NAME = "TT";
 export const MASCOT_WIDTH = 11;
 
-const PALETTE: Record<string, string> = {
-  a: "#B39DFB", // diagonal, top-left
-  b: "#9B72F8", // diagonal, center
-  c: "#7C3AED", // diagonal, bottom-right
-  d: "#2B323D", // slate tiles
-};
-
-/** Pixel grid; "." is empty. Two pixel rows make one character row. */
-const MARK = [
-  "aa.dd...",
-  "aa.dd...",
-  "........",
-  "dd.bb.dd",
-  "dd.bb.dd",
-  "........",
-  "...dd.cc",
-  "...dd.cc",
+const STACK = [
+  "  ⠰⣶⠒⠒⢦⡀",
+  "  ⢾⣍⡳⣤⣤⣽⠦",
+  " ⠰⣞⣧⣍⣓⣺⡅",
+  "  ⠈⠙⠦⠖⠛⠁",
 ];
 
-function pixelRow(upper: string, lower: string): string {
-  let line = "";
-  for (let column = 0; column < upper.length; column += 1) {
-    const up = upper[column]!;
-    const down = lower[column]!;
-    if (up === "." && down === ".") line += " ";
-    else if (up === ".") line += chalk.hex(PALETTE[down]!)("▄");
-    else if (down === ".") line += chalk.hex(PALETTE[up]!)("▀");
-    else if (up === down) line += chalk.hex(PALETTE[up]!)("█");
-    else line += chalk.hex(PALETTE[up]!).bgHex(PALETTE[down]!)("▀");
-  }
-  return line;
-}
+const PLAIN_STACK = [
+  "   _____",
+  "  /____/|",
+  "  |____|/",
+  "  /____/",
+];
 
-/** Four rows, {@link MASCOT_WIDTH} columns each. */
 export function renderMascot(): string[] {
-  if (chalk.level === 0) {
-    return ["", " ■ □", " □ ■ □", "   □ ■"].map((row) => row.padEnd(MASCOT_WIDTH));
-  }
-  const rows: string[] = [];
-  for (let row = 0; row < MARK.length; row += 2) {
-    rows.push(` ${pixelRow(MARK[row]!, MARK[row + 1]!)}  `);
-  }
-  return rows;
+  const rows = chalk.level === 0 ? PLAIN_STACK : STACK;
+  return rows.map((row) => row.padEnd(MASCOT_WIDTH));
 }
 
-/** A one-cell-high mark for inline messages: two diagonal tiles. */
+/** One plane for inline status messages. */
 export function mascotMark(): string {
-  if (chalk.level === 0) return "▚";
-  return `${chalk.hex(PALETTE.a!)("▀")}${chalk.hex(PALETTE.c!)("▄")}`;
+  return chalk.level === 0 ? "=" : "▱";
 }
 
-/** tt saying something, prefixed with the mark and name. */
 export function mascotSays(message: string): string {
-  return `${mascotMark()} ${chalk.hex(PALETTE.b!).bold(MASCOT_NAME)} ${chalk.dim("›")} ${message}`;
+  return `${mascotMark()} ${chalk.bold(MASCOT_NAME)} ${chalk.dim("›")} ${message}`;
 }
 
 const FAREWELLS = [

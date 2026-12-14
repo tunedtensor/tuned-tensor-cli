@@ -1,4 +1,4 @@
-# tt — Tuned Tensor CLI
+# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> TT
 
 **Fine-tune open models on hardware you control.** Describe the behavior you
 want in one file, and `tt` prepares the data, trains, compares the tuned model

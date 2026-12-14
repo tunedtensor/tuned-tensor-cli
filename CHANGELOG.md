@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The terminal banner and README use the monochrome TT stack. Plain terminals
+  use a four-line ASCII drawing. The command remains `tt`.
+
 ## [0.31.0] - 2026-12-14
 
 ### Added
