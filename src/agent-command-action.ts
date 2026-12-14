@@ -107,6 +107,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   const cwd = await canonicalWorkspace(root);
   const workspace = await fingerprintWorkspace(cwd);
   const inputs: Record<string, string> = Object.create(null);
+  const destinations = new Set<string>();
   const check = async (name: string, kind: Field | "optional") => {
     if (name.startsWith("-") || /[;&|`$<>]/.test(name)) throw new Error("Expected a literal TT argument.");
     if (kind === "id") {
@@ -115,7 +116,12 @@ export async function prepareCommand(root: string, raw: unknown) {
       if (!pattern.test(name) || name.includes("..")) throw new Error("Invalid TT identifier.");
     } else if (kind === "file" || kind === "dir" || kind === "new" || kind === "optional") {
       if (name.includes("\\") && process.platform !== "win32") throw new Error("Use forward slashes.");
-      if (kind === "new" && !/\.jsonl?$/.test(name)) throw new Error("Choose a new .json or .jsonl file.");
+      if (kind === "new") {
+        if (!/\.jsonl?$/.test(name)) throw new Error("Choose a new .json or .jsonl file.");
+        const destination = resolve(cwd, name).normalize("NFC").toLowerCase();
+        if (destinations.has(destination)) throw new Error("Choose distinct files for each output.");
+        destinations.add(destination);
+      }
       inputs[name] = await inspectPath(cwd, name, kind);
       if ((command === "pipeline migrate" || command === "pipeline init") && kind !== "new"
           && !inputs[name].startsWith("absent:") && (await lstat(resolve(cwd, name))).nlink > 1) {
@@ -185,10 +191,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   }
   if (save_as) {
     if (command === "shell") throw new Error("Interactive commands cannot save JSON.");
-    if (!save_as.endsWith(".json") || [values.get("--output"), values.get("--save-predictions"), command === "init" ? "tunedtensor.json" : undefined]
-        .some(name => name && resolve(cwd, save_as) === resolve(cwd, name))) {
-      throw new Error("Choose a distinct new .json file for save_as.");
-    }
+    if (!save_as.endsWith(".json")) throw new Error("Choose a new .json file for save_as.");
     await check(save_as, "new");
   }
   const effect = values.has("--port")
@@ -236,7 +239,7 @@ export async function executeCommand(prepared: Awaited<ReturnType<typeof validat
 const number = z.number().optional();
 const benchmarkMetrics = z.object({
   accuracy: number, macro_f1: number, changed_vs_pipeline: number,
-  performance: z.object({ batch_size: number, p50_ms: number, p95_ms: number, rows_per_second: number }).optional(),
+  performance: z.object({ batch_size: number, p50_ms: number, p95_ms: number, rows_per_second: number.nullable() }).optional(),
 }).optional();
 
 function commandSummary(command: string, output: unknown) {
@@ -245,7 +248,7 @@ function commandSummary(command: string, output: unknown) {
     return { count: predictions.length, abstained: predictions.filter(item => item.decision === null).length };
   }
   if (command === "datasets redact" || command === "datasets prepare") {
-    return z.object({ source_rows: number, retained: number, empty: number, duplicates: number, groups: number }).parse(output);
+    return z.object({ source_rows: number, retained: number, empty: number, duplicates: number, groups: number.nullable() }).parse(output);
   }
   if (command === "runs benchmark") {
     return z.object({

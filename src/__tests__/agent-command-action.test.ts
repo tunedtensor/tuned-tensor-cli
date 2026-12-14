@@ -178,3 +178,25 @@ it("stops continuation after a failed child and never replays an uncertain outco
   await expect(c.client.approveAction(action.id, vi.fn())).rejects.toThrow();
   expect(runner).toHaveBeenCalledOnce();
 });
+
+it("keeps a saved command result separate from a pipeline recipe", async () => {
+  await expect(prepareCommand(root, {
+    command: "pipeline init", args: ["--file", "recipe.json"], save_as: "./recipe.json",
+  })).rejects.toThrow(/distinct/);
+});
+
+it.each([
+  { command: "datasets prepare", args: ["in.jsonl", "--spec", "in.jsonl", "--output", "spec.json"],
+    summary: { source_rows: 2, retained: 2, groups: null } },
+  { command: "runs benchmark", args: ["out", "--model", "test", "--predictions", "in.jsonl"],
+    summary: { count: 2, challenger: { performance: { rows_per_second: null } } } },
+])("records a successful $command when an optional metric is unavailable", async ({ command, args, summary }) => {
+  const runner = vi.fn(async () => ({ exitCode: 0, stdout: JSON.stringify({ ...summary, private: "raw text" }) }));
+  const c = conversation(root, [{ tool, args: { command, args } }], runner);
+  const { id } = await c.client.createThread();
+  const { actions: [action] } = await c.client.runTurn(id, "Run command", vi.fn());
+  await c.client.approveAction(action.id, vi.fn());
+  const [saved] = (await c.store.load(id)).actions;
+  expect(saved.status).toBe("completed");
+  expect(saved.result).toEqual({ operation: "execute_tt_command", command, summary });
+});
