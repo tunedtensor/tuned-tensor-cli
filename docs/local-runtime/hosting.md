@@ -10,6 +10,9 @@ Laya runs on CPU, so no GPU is needed for inference. The former hosted service
 ran one Laya checkpoint with 6 GB of CPU memory; use that as a starting point and
 measure your own latency and memory before you size anything.
 
+For a smaller CPU model, [quantize the decision run](quantization.md#decision-run)
+and use the ONNXAgent loader shown there with the service below.
+
 ## Load the model
 
 Install the Laya version TT trains with, then load the run's model directory:

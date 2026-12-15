@@ -27,7 +27,7 @@ export const LOCAL_COMMAND_DESCRIPTIONS: Record<LocalCommandName, string> = {
   validate: "Validate a local behavior spec without executing it",
   serve: "Serve a verified adapter, the active model, or the protected base",
   runs: "Inspect and benchmark locally stored runs",
-  models: "Inspect, predict, verify, prefetch, or serve local models",
+  models: "Inspect, predict, quantize, verify, prefetch, or serve local models",
   datasets: "Prepare, redact, split or download datasets",
   assets: "List, locate, or verify downloaded Hugging Face datasets and models",
 };

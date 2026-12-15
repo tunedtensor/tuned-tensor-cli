@@ -16,7 +16,34 @@ from foundation_export import export_foundation
 
 
 class FoundationExportTests(unittest.TestCase):
+    def test_quantized_logits_reload_with_the_training_tokenizer(self):
+        import numpy as np
+        import onnxruntime as ort
+        from quantize import export
+        from tokenizers import Tokenizer
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            torch.manual_seed(17)
+            tokenizer = train_tokenizer("hello world answer helpful assistant", 64)
+            tokenizer.save(str(root / "tokenizer.json"))
+            model = FoundationGPT(model_config_from_depth(4, tokenizer.get_vocab_size(), 64)).eval()
+            save_model(model, root / "model")
+            bundle = root / "bundle"
+            bundle.mkdir()
+            export(root / "model", root / "tokenizer.json", bundle)
+            graph = bundle / "model.onnx"
+            self.assertLess(graph.stat().st_size, (root / "model/model.safetensors").stat().st_size)
+            session = ort.InferenceSession(str(graph), providers=["CPUExecutionProvider"])
+            restored = Tokenizer.from_file(str(bundle / "tokenizer.json"))
+            ids = np.array([restored.encode("hello world").ids], dtype=np.int64)
+            actual, = session.run(None, {"input_ids": ids})
+            expected = model(torch.from_numpy(ids)).detach().numpy()
+            self.assertEqual(actual.shape, expected.shape)
+            self.assertLess(np.linalg.norm(expected - actual) / np.linalg.norm(expected), 0.02)
+
     def test_rejects_incompatible_tokenizer_and_untied_weights(self):
+        from quantize import export as quantize
         from safetensors.torch import load_file, save_file
         from tokenizers import Tokenizer, models
 
@@ -45,6 +72,8 @@ class FoundationExportTests(unittest.TestCase):
             save_file(weights, str(weights_path))
             with self.assertRaisesRegex(ValueError, 'tied embedding weights'):
                 export()
+            with self.assertRaisesRegex(ValueError, 'tied embedding weights'):
+                quantize(root / 'checkpoint', tokenizer_path, root / 'bundle')
 
     def test_export_preserves_logits_cached_generation_and_chat_tokens(self):
         torch.manual_seed(7)

@@ -145,6 +145,8 @@ def load_model(directory: str | Path, map_location: str | torch.device = "cpu") 
     config: dict[str, Any] = json.loads((destination / "config.json").read_text(encoding="utf-8"))
     model = FoundationGPT({key: int(value) for key, value in config.items()})
     state = load_file(str(destination / "model.safetensors"))
+    if not torch.equal(state["tok_emb.weight"], state["lm_head.weight"]):
+        raise ValueError("Foundation checkpoint has inconsistent tied embedding weights.")
     model.load_state_dict(state)
     return model.to(map_location)
 

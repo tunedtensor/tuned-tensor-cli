@@ -20,12 +20,13 @@
     "test:workflows": "vitest run src/__tests__/workflows",
     "eval:agent": "tsx scripts/eval-agent.ts",
     "test:local-runtime": "node --import tsx --test \"test/local-runtime/**/*.test.ts\"",
-    "test:python": "python3 -m unittest discover -s training/adapter/tests -p 'test_*.py' && uv run --frozen --project training/foundation --group test python -m unittest discover -s training/foundation/tests -p 'test_*.py' && uv run --frozen --project training/decision python -m unittest discover -s training/decision/tests -p 'test_*.py'",
+    "test:python": "python3 -m unittest discover -s training/adapter/tests -p 'test_*.py' && uv run --frozen --project training/foundation --group test --group quantize python -m unittest discover -s training/foundation/tests -p 'test_*.py' && uv run --frozen --project training/decision --group quantize python -m unittest discover -s training/decision/tests -p 'test_*.py'",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm test && npm run build"
   },
   "files": [
     "dist",
+    "training/onnx_export.py",
     "training/adapter/pyproject.toml",
     "training/adapter/uv.lock",
     "training/adapter/src/*.py",

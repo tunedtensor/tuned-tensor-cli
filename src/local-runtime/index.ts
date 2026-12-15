@@ -1,5 +1,6 @@
 import { COMMAND_DEFINITIONS, COMMAND_GROUPS, type CliCommandDefinition, type CliCommandGroup } from "./cli-definitions.js";
 import { prepareDataset } from "./dataset-preparation.js";
+import { quantizeModel } from "./quantize.js";
 import { predictDecision, profileDecision } from "./decision-inference.js";
 import { benchmarkChallenger } from "./decision-challenger.js";
 import { verifyStoredModel, verifyActivationEvidence } from "./model-verification.js";
@@ -131,6 +132,7 @@ Commands:
   serve <model-id|active|base|foundation> [--config local-runner.json] [--host 127.0.0.1] [--port 8000]
   runs list|get|events|report|compare|audit [args] [--config local-runner.json]
   runs benchmark <decision-run> [--batch-size 1]
+  models quantize <directory> --output <new-directory> [--format format] [--check-holdout]
   models predict <decision-run> --input <data.jsonl>
   datasets prepare|redact <data.jsonl> --output <path> [options]
   models list|get|verify|prefetch|verify-base|active|activate|rollback|serve [args] [--config local-runner.json]
@@ -1156,6 +1158,13 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === "models") {
     const subcommand = cli.subcommand!;
+    if (subcommand === "quantize") {
+      return printJson(await quantizeModel(cli.positionals[0]!, {
+        output: readOption(argv, "--output"), format: readOption(argv, "--format"),
+        base: readOption(argv, "--base"), tokenizer: readOption(argv, "--tokenizer"),
+        checkHoldout: hasFlag(argv, "--check-holdout"),
+      }));
+    }
     if (subcommand === "predict") {
       const input = readOption(argv, "--input");
       if (!input) throw new Error("Provide --input with a JSONL file.");

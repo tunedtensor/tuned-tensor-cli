@@ -1,5 +1,6 @@
+import { quantizeModel } from "../local-runtime/quantize.js";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, rm, writeFile, readFile, stat } from "node:fs/promises";
+import { realpath, readdir, mkdtemp, mkdir, rm, writeFile, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -215,5 +216,105 @@ it("keeps the raw prediction and abstains only when requested, without a candida
   } finally {
     spy.mockRestore();
     await rm(run, { recursive: true, force: true });
+  }
+});
+
+it("checks the frozen holdout without exporting examples and can predict from the standalone bundle", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tt-quant-"));
+  const run = join(dir, "run");
+  const output = join(dir, "compact");
+  const spec = decisionSpec(rows.map(({ input, output }) => ({ input, output })));
+  const question = decisionQuestion(spec);
+  const { holdout } = splitSpecExamples(spec.examples, deriveSampleSeed(spec.name));
+  const spy = vi.spyOn(processes, "runLoggedProcess").mockImplementation(async ({ stage, commandArgs, env }) => {
+    if (stage === "dataset_preparation") {
+      await writeFile(commandArgs[commandArgs.indexOf("--result") + 1]!, JSON.stringify({
+        records: [{ id: "row-0", input: "ticket" }], summary: {},
+      }));
+    } else {
+      expect(env?.HF_HUB_OFFLINE).toBe("1");
+      expect(commandArgs).toContain("--group");
+      const config = JSON.parse(await readFile(commandArgs.at(-1)!, "utf8"));
+      expect(config.question).toEqual(question);
+      const row = JSON.parse(await readFile(config.inputs_path, "utf8"));
+      if (config.checkpoint) {
+        expect(row).toEqual({ id: "eval-0", input: holdout[0]!.input });
+        expect(config.checkpoint).toBe(join(await realpath(run), "fit", "model"));
+        await writeFile(join(config.bundle, "model.onnx"), "compact");
+        await mkdir(join(config.bundle, "tokenizer"));
+        for (const name of ["rl_agent_config.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"]) {
+          await writeFile(join(config.bundle, name), "{}");
+        }
+      } else {
+        expect(row).toEqual({ id: "row-0", input: "ticket" });
+      }
+      await writeFile(config.output_path, JSON.stringify({
+        id: row.id, prediction: "Tech-2", confidence: 0.6, latency_ms: 2,
+        probabilities: { "Tech-2": 0.6, "Billing Team": 0.1, Other: 0.1, VIP: 0.1, Site: 0.1 },
+      }));
+    }
+    return { exitCode: 0, stderr: "" };
+  });
+  try {
+    await mkdir(join(run, "fit", "model"), { recursive: true });
+    await writeFile(join(run, "fit", "model", "model.safetensors"), "original model");
+    await writeFile(join(run, "resolved-workflow.json"), JSON.stringify({ spec, plan, question }));
+    await mkdir(join(run, "candidate"));
+    await writeFile(join(run, "candidate/report.json"), JSON.stringify({
+      kind: "candidate", results: holdout.map(row => ({ prompt: row.input, expected: row.output, actual: "Other" })),
+    }));
+    const report = await quantizeModel(run, { output, checkHoldout: true });
+    expect(report).toMatchObject({ format: "onnx-int8", model_bytes: 7, source_bytes: 14, reduction_percent: 50,
+      holdout: { count: 1, changed: 1 } });
+    expect((await readdir(output)).sort()).toEqual([
+      "model.onnx", "quantization.json", "question.json", "rl_agent_config.json", "tokenizer",
+    ]);
+    expect(await readFile(join(output, "quantization.json"), "utf8")).not.toContain("message");
+    await expect(quantizeModel(run, { output })).rejects.toThrow(/overwrite/);
+    await expect(quantizeModel(run, { output: join(run, "new") })).rejects.toThrow(/outside/);
+    await expect(quantizeModel(run, { output: join(dir, "new"), format: "q8_0" })).rejects.toThrow(/onnx-int8/);
+    const criteria = Object.fromEntries(Object.entries(template.decision.criteria).reverse());
+    await writeFile(join(run, "resolved-workflow.json"), JSON.stringify({ spec, plan, question: { ...question, criteria } }));
+    await expect(quantizeModel(run, { output: join(dir, "other") })).rejects.toThrow(/question has changed/);
+    await rm(run, { recursive: true });
+    const predict = () => predictDecision({ input: "new.jsonl" }, output, 1, 0.8);
+    expect((await predict())[0]?.decision).toBeNull();
+    for (const name of ["model.onnx", "question.json", "tokenizer/tokenizer.json"]) {
+      const path = join(output, name);
+      const original = await readFile(path);
+      await writeFile(path, Buffer.alloc(original.length));
+      await expect(predict()).rejects.toThrow(/do not match/);
+      await writeFile(path, original);
+    }
+    await writeFile(join(output, "quantization.json"), JSON.stringify({ ...report, kind: "foundation" }));
+    await expect(predict()).rejects.toThrow(/decision bundle/);
+  } finally {
+    spy.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("does not publish failed exports or leave intermediate weights", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "tt-gguf-"));
+  const source = join(dir, "model");
+  const output = join(dir, "new");
+  vi.stubEnv("TT_LLAMA_CPP", dir);
+  vi.stubEnv("HF_TOKEN", "private");
+  const spy = vi.spyOn(processes, "runLoggedProcess").mockImplementation(async ({ commandArgs, env }) => {
+    expect(commandArgs.slice(-2)).toEqual(["--format", "q5_k_m"]);
+    expect(env?.TT_LLAMA_CPP).toBe(dir);
+    expect(env?.HF_TOKEN).toBeUndefined();
+    await writeFile(join(commandArgs.at(-3)!, "model.gguf"), "incomplete");
+    return { exitCode: 1, stderr: "missing layer" };
+  });
+  try {
+    await mkdir(source);
+    await writeFile(join(source, "config.json"), JSON.stringify({ depth: 5 }));
+    await expect(quantizeModel(source, { output, format: "Q5_K_M" })).rejects.toThrow(/missing layer/);
+    expect(await readdir(dir)).toEqual(["model"]);
+  } finally {
+    spy.mockRestore();
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
   }
 });

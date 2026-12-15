@@ -101,7 +101,7 @@ disk space for a copy of the model weights.
 Export parity tests run on CPU as part of `npm test`. To run them directly:
 
 ```sh
-uv run --frozen --project training/foundation --group test python -m unittest discover -s training/foundation/tests -p test_foundation_export.py
+uv run --frozen --project training/foundation --group test --group quantize python -m unittest discover -s training/foundation/tests -p test_foundation_export.py
 ```
 
 Useful discovery commands:
