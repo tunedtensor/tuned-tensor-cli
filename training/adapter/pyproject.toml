@@ -21,5 +21,12 @@ name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
+[dependency-groups]
+gguf = [
+    "protobuf>=7.37.0",
+    "requests>=2.34.2",
+    "sentencepiece>=0.2.3",
+]
+
 [tool.uv]
 package = false

@@ -200,6 +200,10 @@ The tuned model is not registered with `tt models` and is not served through
 vLLM. To answer requests from another application, [host it
 yourself](hosting.md) on infrastructure you control.
 
+For a smaller CPU deployment, [export INT8 ONNX](quantization.md) with
+`tt models quantize run --output compact --check-holdout`. Use the whole
+run directory so the saved question travels with the exported model.
+
 ## Limits
 
 - One question per spec. Laya can answer several questions per input; TT

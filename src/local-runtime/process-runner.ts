@@ -24,6 +24,7 @@ type BundledPythonEntrypoint =
   | "prefetch.py"
   | "prefetch_dataset.py"
   | "serve.py"
+  | "quantize.py"
   | "-c";
 
 const foundationProject = join(packageRoot, "training/foundation");
@@ -36,6 +37,7 @@ const foundationRuntimeHash = (() => {
 })();
 export const FOUNDATION_PYTHON_ENVIRONMENT = pythonEnvironmentPath("uv-foundation", foundationRuntimeHash);
 export type FoundationPythonEntrypoint =
+  | "quantize.py"
   | "train_tokenizer.py"
   | "pretrain.py"
   | "finetune.py"
@@ -52,7 +54,7 @@ const decisionRuntimeHash = (() => {
   return hash.digest("hex").slice(0, 20);
 })();
 export const DECISION_PYTHON_ENVIRONMENT = pythonEnvironmentPath("uv-decision", decisionRuntimeHash);
-export type DecisionPythonEntrypoint = "prepare_dataset.py" | "train.py" | "evaluate.py" | "-c";
+export type DecisionPythonEntrypoint = "quantize.py" | "prepare_dataset.py" | "train.py" | "evaluate.py" | "-c";
 
 /** Build a command for the locked typed decision-model runtime. */
 export function buildDecisionPythonCommand(
@@ -65,6 +67,7 @@ export function buildDecisionPythonCommand(
     "--quiet",
     "--project",
     decisionProject,
+    ...(entrypoint === "quantize.py" ? ["--group", "quantize"] : []),
     "python",
     entrypoint === "-c" ? entrypoint : join(decisionProject, "src", entrypoint),
     ...args,
@@ -91,6 +94,7 @@ export function buildBundledPythonCommand(
     "--quiet",
     "--project",
     bundledProject,
+    ...(entrypoint === "quantize.py" ? ["--group", "gguf"] : []),
     "python",
     target,
     ...args,
@@ -126,6 +130,7 @@ export function buildFoundationPythonCommand(
     "--quiet",
     "--project",
     foundationProject,
+    ...(entrypoint === "quantize.py" ? ["--group", "quantize"] : []),
     "python",
     target,
     ...args,

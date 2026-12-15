@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decisionLabels, localDecisionSpecFileSchema, type LocalDecisionSpecFile } from "./contracts.js";
+import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema, type LocalDecisionSpecFile } from "./contracts.js";
 import { canonicalLabel, decisionQuestion, defaultDecisionSpawn, readDecisionPredictions, splitDecisionExamples } from "./decision-runner.js";
 import { resolveDecisionModel } from "./decision-models.js";
 import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
@@ -22,7 +23,7 @@ const stepsSchema = z.array(z.object({
   with: z.object({ model: z.union([z.string(), z.object({ from: z.string() })]).optional() }).optional(),
 }));
 
-async function loadCheckpoint(run: string) {
+export async function loadCheckpoint(run: string) {
   const workflow = JSON.parse(await readFile(join(run, "resolved-workflow.json"), "utf8"));
   const spec = localDecisionSpecFileSchema.parse(workflow.spec);
   const question = decisionQuestion(spec);
@@ -97,13 +98,39 @@ export async function profileDecision(run: string, batchSize: number) {
 }
 
 export async function predictDecision(source: TextSource, run: string, batchSize: number, threshold?: number, fallback?: string) {
-  const { spec, labels, checkpoint } = await loadCheckpoint(run);
+  const bundle = existsSync(join(run, "model.onnx")) && !existsSync(join(run, "resolved-workflow.json"));
+  const model = bundle ? await loadBundle(run) : await loadCheckpoint(run);
+  const { labels } = model;
   if (fallback !== undefined && threshold === undefined) throw new Error("--fallback requires --min-confidence.");
   const alternative = fallback === undefined ? null : canonicalLabel(labels, fallback);
   const rows = await predictionRows(source);
-  const { predictions } = await infer(checkpoint, spec, rows, batchSize);
+  const predictions = model.spec
+    ? (await infer(model.checkpoint, model.spec, rows, batchSize)).predictions
+    : await inferBundle(run, model.question, rows, batchSize);
   return predictions.map(({ id, prediction, confidence, probabilities }) => ({
     id, prediction, confidence, probabilities,
     ...(threshold === undefined ? {} : { decision: confidence < threshold ? alternative : prediction }),
   }));
+}
+
+async function loadBundle(dir: string) {
+  const { instructions, ...fields } = JSON.parse(await readFile(join(dir, "question.json"), "utf8"));
+  const question = { ...decisionQuestionSchema.parse(fields), instructions: z.string().parse(instructions) };
+  return { question, labels: decisionLabels(question), spec: undefined };
+}
+
+/** Keep input texts and predictions out of the portable model directory. */
+export async function inferBundle(bundle: string, question: ReturnType<typeof decisionQuestion>, rows: InputRow[],
+  batchSize: number, checkpoint?: string) {
+  return privately(async dir => {
+    const inputs = join(dir, "inputs.jsonl");
+    const output = join(dir, "predictions.jsonl");
+    const configPath = join(dir, "config.json");
+    await writeFile(inputs, rows.map(({ id, input }) => JSON.stringify({ id, input })).join("\n") + "\n", { mode: 0o600 });
+    await writeFile(configPath, JSON.stringify({
+      checkpoint, bundle, question, batch_size: batchSize, inputs_path: inputs, output_path: output,
+    }), { mode: 0o600 });
+    await defaultDecisionSpawn({ entrypoint: "quantize.py", configPath, logPath: join(dir, "step.log"), stepId: "onnx" });
+    return readDecisionPredictions(output, rows.map(row => row.id), decisionLabels(question));
+  });
 }

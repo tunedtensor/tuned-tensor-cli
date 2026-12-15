@@ -137,6 +137,27 @@ class TrainEvaluateTests(unittest.TestCase):
                 self.assertAlmostEqual(sum(row["probabilities"].values()), 1.0, places=4)
                 self.assertEqual(row["confidence"], max(row["probabilities"].values()))
 
+            bundle = root / "bundle"
+            bundle.mkdir()
+            quantize = {
+                "bundle": str(bundle), "question": QUESTION, "inputs_path": str(root / "inputs.jsonl"),
+                "batch_size": 3, "output_path": str(root / "compact.jsonl"),
+            }
+            run("quantize.py", {**quantize, "checkpoint": str(tuned)}, root)
+            self.assertLess((bundle / "model.onnx").stat().st_size, (tuned / "model.safetensors").stat().st_size)
+            self.assertFalse((bundle / "model.safetensors").exists())
+            compact = [json.loads(line) for line in (root / "compact.jsonl").read_text().splitlines()]
+            self.assertEqual([row["prediction"] for row in compact], [row["output"] for row in rows])
+
+            # The bundle is independent of the training tree and supports a
+            # different option count, batch size and sequence length at reload.
+            tuned.rename(root / "moved")
+            run("quantize.py", {**quantize, "batch_size": 1, "question": {
+                "type": "score", "instructions": "which", "criteria": ["a", "b", "c"],
+            }}, root)
+            for line in (root / "compact.jsonl").read_text().splitlines():
+                self.assertEqual(set(json.loads(line)["probabilities"]), {"0", "1", "2"})
+
     def test_evaluation_refuses_rows_that_carry_labels(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

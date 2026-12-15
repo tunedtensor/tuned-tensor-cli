@@ -12,6 +12,7 @@ import {
   type LocalDecisionSpecFile,
 } from "./contracts.js";
 import { buildSystemMessage } from "./dataset.js";
+import { minimalMachineLearningEnvironment, withOfflineHuggingFaceCacheEnvironment } from "./huggingface-cache.js";
 import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
 import { resolveDecisionModel } from "./decision-models.js";
 import { compareEvalReports, deriveSampleSeed, splitSpecExamples } from "./evaluation.js";
@@ -74,7 +75,7 @@ export interface DecisionPipelineResult {
   steps: DecisionStepResult[];
 }
 
-interface Prediction {
+export interface Prediction {
   id: string;
   prediction: string;
   probabilities: Record<string, number>;
@@ -223,7 +224,8 @@ export async function defaultDecisionSpawn(args: DecisionStepSpawnArgs): Promise
   const result = await runLoggedProcess({
     command: launched.command,
     commandArgs: launched.commandArgs,
-    env: withDecisionPythonEnvironment(process.env),
+    env: withDecisionPythonEnvironment(args.entrypoint === "quantize.py"
+      ? withOfflineHuggingFaceCacheEnvironment(minimalMachineLearningEnvironment(process.env)) : process.env),
     logPath: args.logPath,
     stage: args.stepId,
     appendLog: true,

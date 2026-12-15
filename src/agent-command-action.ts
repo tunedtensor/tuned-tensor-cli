@@ -11,7 +11,7 @@ import type { AgentAction } from "./agent-client.js";
 
 // Every path has an explicit policy. New CLI registrations are discoverable
 // immediately but cannot acquire execution privileges via discovery.
-type Field = "file" | "dir" | "new" | "id" | "value" | "switch";
+type Field = "newDir" | "file" | "dir" | "new" | "id" | "value" | "switch";
 type Policy = { positional?: Field[]; optional?: boolean; flags?: Record<string, Field>; notice?: string };
 const textFlags = { "--fields": "value", "--pii-model": "dir", "--patterns-only": "switch" } as const;
 const spec = { positional: ["file" as const], optional: true };
@@ -38,6 +38,9 @@ export const commandPolicies = new Map<string, Policy>([
   ["runs benchmark", { positional: ["dir"], flags: { "--batch-size": "value", "--model": "value",
     "--port": "value", "--predictions": "file", "--save-predictions": "new" } }],
   ["models list", {}], ["models get", id], ["models active", {}], ["models verify", id], ["models verify-base", spec],
+  ["models quantize", { positional: ["dir"], flags: { "--output": "newDir", "--base": "dir",
+    "--tokenizer": "file", "--format": "value", "--check-holdout": "switch" },
+    notice: "Writes a separate local model. Decision exports include the saved question. GGUF uses the configured llama.cpp checkout and may load a pinned cached base." }],
   ["models predict", { positional: ["dir"], flags: { ...textFlags, "--input": "file", "--batch-size": "value",
     "--min-confidence": "value", "--fallback": "value" } }],
   ["datasets redact", { positional: ["file"], flags: { ...textFlags, "--output": "new" }, notice: maskNotice }],
@@ -114,15 +117,15 @@ export async function prepareCommand(root: string, raw: unknown) {
       const pattern = command.startsWith("assets ") || command === "init" || command === "agent configure"
         ? /^[\w@][\w.@-]*(?:\/[\w@][\w.@-]*)*$/ : /^[\w@][\w.@-]*$/;
       if (!pattern.test(name) || name.includes("..")) throw new Error("Invalid TT identifier.");
-    } else if (kind === "file" || kind === "dir" || kind === "new" || kind === "optional") {
+    } else if (kind === "newDir" || kind === "file" || kind === "dir" || kind === "new" || kind === "optional") {
       if (name.includes("\\") && process.platform !== "win32") throw new Error("Use forward slashes.");
-      if (kind === "new") {
-        if (!/\.jsonl?$/.test(name)) throw new Error("Choose a new .json or .jsonl file.");
+      if (kind === "new" || kind === "newDir") {
+        if (kind === "new" && !/\.jsonl?$/.test(name)) throw new Error("Choose a new .json or .jsonl file.");
         const destination = resolve(cwd, name).normalize("NFC").toLowerCase();
         if (destinations.has(destination)) throw new Error("Choose distinct files for each output.");
         destinations.add(destination);
       }
-      inputs[name] = await inspectPath(cwd, name, kind);
+      inputs[name] = await inspectPath(cwd, name, kind === "newDir" ? "new" : kind);
       if ((command === "pipeline migrate" || command === "pipeline init") && kind !== "new"
           && !inputs[name].startsWith("absent:") && (await lstat(resolve(cwd, name))).nlink > 1) {
         throw new Error("Cannot edit a hard-linked file.");
@@ -154,6 +157,12 @@ export async function prepareCommand(root: string, raw: unknown) {
   const required = (flag: string) => { if (!values.has(flag)) throw new Error("Missing " + flag); };
   if (command === "datasets prepare" || command === "datasets redact") required("--output");
   if (command === "datasets prepare") required("--spec");
+  if (command === "models quantize") {
+    required("--output");
+    if (!["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"].includes(values.get("--format")?.toLowerCase() ?? "onnx-int8")) {
+      throw new Error("Unsupported quantization format.");
+    }
+  }
   if (command === "models predict") required("--input");
   if (command === "agent configure") { required("--provider"); required("--model"); }
   if (values.has("--patterns-only") && values.has("--pii-model")) throw new Error("Choose one masking method.");
@@ -177,7 +186,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   const usesSpec = ["doctor", "datasets verify", "models verify-base", "validate"].includes(command);
   if (usesSpec
       || (command.startsWith("runs ") && command !== "runs benchmark")
-      || (command.startsWith("models ") && command !== "models predict")) {
+      || (command.startsWith("models ") && command !== "models predict" && command !== "models quantize")) {
     const file = usesSpec ? positional[0] ?? "tunedtensor.json" : "tunedtensor.json";
     if (!inputs[file]) await check(file, "optional");
     await check(join(dirname(file), "local-runner.json"), "optional");
@@ -243,6 +252,13 @@ const benchmarkMetrics = z.object({
 }).optional();
 
 function commandSummary(command: string, output: unknown) {
+  if (command === "models quantize") {
+    const scores = z.object({ accuracy: number, macro_f1: number });
+    return z.object({ format: z.enum(["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"]), source_bytes: number,
+      model_bytes: number, reduction_percent: number,
+      holdout: z.object({ count: number, changed: number, original: scores, quantized: scores }).optional(),
+    }).parse(output);
+  }
   if (command === "models predict") {
     const predictions = z.array(z.object({ decision: z.string().nullable().optional() })).parse(output);
     return { count: predictions.length, abstained: predictions.filter(item => item.decision === null).length };

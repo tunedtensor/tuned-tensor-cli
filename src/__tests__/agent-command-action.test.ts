@@ -127,6 +127,7 @@ it("builds the exact argv for every direct route and rejects extra flags", async
   const examples: Record<string, string[]> = {
     init: ["--output", "example.json"],
     "runs benchmark": ["out", "--batch-size", "1"],
+    "models quantize": ["out", "--output", "compact", "--check-holdout"],
     "models predict": ["out", "--input", "in.jsonl", "--min-confidence", "0.8"],
     "datasets redact": request.args,
     "datasets prepare": ["in.jsonl", "--spec", "tunedtensor.json", "--output", "next.json"],
@@ -199,4 +200,20 @@ it.each([
   const [saved] = (await c.store.load(id)).actions;
   expect(saved.status).toBe("completed");
   expect(saved.result).toEqual({ operation: "execute_tt_command", command, summary });
+});
+
+it("binds quantization approval to the checkpoint and the new bundle directory", async () => {
+  const args = ["out", "--output", "compact"];
+  const command = "models quantize";
+  const runner = vi.fn();
+  const c = conversation(root, [{ tool, args: { command, args } }], runner);
+  const { id } = await c.client.createThread();
+  const { actions: [action] } = await c.client.runTurn(id, "Quantize out", vi.fn());
+  expect(action!.preview).toMatchObject({ argv: ["tt", "models", "quantize", ...args] });
+  writeFileSync(join(root, "out", "model.safetensors"), "changed");
+  await expect(c.client.approveAction(action!.id, vi.fn())).rejects.toThrow();
+  expect(runner).not.toHaveBeenCalled();
+  for (const extra of [["--output", "../escape"], ["--output", "out"], ["--output", "new", "--format", "invalid"], []]) {
+    await expect(prepareCommand(root, { command, args: ["out", ...extra] })).rejects.toThrow();
+  }
 });

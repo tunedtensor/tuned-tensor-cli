@@ -145,12 +145,23 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
     },
   },
   models: {
-    description: "Inspect, predict, verify, prefetch, or serve local models.",
+    description: "Inspect, predict, quantize, verify, prefetch, or serve local models.",
     defaultSubcommand: "list",
     subcommands: {
+      quantize: {
+        usage: "tt models quantize <directory> --output <new-directory> [options]",
+        description: "Export a full decision run or foundation checkpoint as INT8 ONNX, or a local LoRA or Transformers model as text GGUF (requires TT_LLAMA_CPP).",
+        options: [
+          { name: "--output", value: "directory", description: "New portable model directory (required)" },
+          { name: "--format", value: "format", description: "onnx-int8 for decisions and foundation. GGUF defaults to q4_k_m, also q5_k_m or q8_0" },
+          { name: "--check-holdout", description: "Compare exported decisions with the saved candidate on the frozen holdout" },
+          { name: "--base", value: "directory", description: "Original local LoRA base snapshot (defaults to the pinned cached revision)" },
+          { name: "--tokenizer", value: "file", description: "Training tokenizer.json for a TT foundation checkpoint" },
+        ], minPositionals: 1, maxPositionals: 1,
+      },
       predict: {
         usage: "tt models predict <decision-run> --input <data.jsonl> [options]",
-        description: "Predict typed decisions with the saved question and checkpoint. Redaction is opt-in.",
+        description: "Predict typed decisions from a decision run or its quantized ONNX directory. Redaction is opt-in.",
         options: [
           { name: "--input", value: "path", description: "Local JSONL file (required)" },
           ...TEXT_OPTIONS, BATCH_OPTION,

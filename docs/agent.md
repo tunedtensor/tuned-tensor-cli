@@ -51,7 +51,8 @@ Rejection, failure and interruption stop continuation.
 
 - Use workspace-relative paths without symlinks. TT checks the workspace,
   command, explicit input contents and output availability again at approval.
-  Use new JSON or JSONL files. Pipeline initialization and migration can
+  For [models quantize](local-runtime/quantization.md), choose a new output
+  directory. For saved JSON results, use new JSON or JSONL files. Pipeline initialization and migration can
   update the spec in place and say so in the preview.
 - Optional `save_as` writes the JSON result into a new local `.json` file.
   The provider gets the outcome and selected aggregate metrics on the next
