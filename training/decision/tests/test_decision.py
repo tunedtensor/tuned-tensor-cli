@@ -143,6 +143,9 @@ class TrainEvaluateTests(unittest.TestCase):
                 "bundle": str(bundle), "question": QUESTION, "inputs_path": str(root / "inputs.jsonl"),
                 "batch_size": 3, "output_path": str(root / "compact.jsonl"),
             }
+            reordered = {**QUESTION, "criteria": dict(reversed(list(QUESTION["criteria"].items())))}
+            with self.assertRaisesRegex(AssertionError, "Checkpoint labels"):
+                run("quantize.py", {**quantize, "checkpoint": str(tuned), "question": reordered}, root)
             run("quantize.py", {**quantize, "checkpoint": str(tuned)}, root)
             self.assertLess((bundle / "model.onnx").stat().st_size, (tuned / "model.safetensors").stat().st_size)
             self.assertFalse((bundle / "model.safetensors").exists())

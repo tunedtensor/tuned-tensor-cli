@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { sha256File } from "./audit.js";
+import { existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { inferBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
+import { decisionSupportHashes, inferBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
 import { classificationMetrics } from "./decision-metrics.js";
-import { minimalMachineLearningEnvironment, withOfflineHuggingFaceCacheEnvironment } from "./huggingface-cache.js";
+import { offlineExportEnvironment } from "./huggingface-cache.js";
 import {
   buildBundledPythonCommand, buildFoundationPythonCommand, runLoggedProcess,
   withBundledPythonEnvironment, withFoundationPythonEnvironment,
@@ -32,7 +32,8 @@ async function decision(run: string, bundle: string, check: boolean) {
   await writeFile(join(bundle, "question.json"), JSON.stringify(question, null, 2) + "\n", { mode: 0o600 });
   const rows = "rows" in data ? data.rows : [{ id: "probe", input: "Hello" }];
   const predictions = await inferBundle(bundle, question, rows, 8, checkpoint);
-  if (!("rows" in data)) return { source_bytes: sourceBytes };
+  const details = { source_bytes: sourceBytes, support_sha256: await decisionSupportHashes(bundle) };
+  if (!("rows" in data)) return details;
   const expected = data.rows.map(row => row.output);
   const actual = predictions.map(p => p.prediction);
   const metrics = (answers: string[]) => {
@@ -40,7 +41,7 @@ async function decision(run: string, bundle: string, check: boolean) {
     return { accuracy, macro_f1 };
   };
   return {
-    source_bytes: sourceBytes,
+    ...details,
     holdout: {
       count: expected.length, original: metrics(data.tuned), quantized: metrics(actual),
       changed: actual.filter((label, i) => label !== data.tuned[i]).length,
@@ -50,7 +51,7 @@ async function decision(run: string, bundle: string, check: boolean) {
 
 async function foundation(source: string, bundle: string, tokenizer: string) {
   const launch = buildFoundationPythonCommand("quantize.py", [source, await realpath(tokenizer), bundle]);
-  const env = withOfflineHuggingFaceCacheEnvironment(minimalMachineLearningEnvironment(process.env));
+  const env = offlineExportEnvironment();
   const result = await runLoggedProcess({ ...launch, stage: "quantize", env: withFoundationPythonEnvironment(env) });
   if (result.exitCode !== 0) throw new Error("Foundation export failed. " + result.stderr.slice(-2400));
   return { source_bytes: (await stat(join(source, "model.safetensors"))).size };
@@ -62,7 +63,7 @@ async function gguf(source: string, bundle: string, format: string, opts: Option
   const args = [source, bundle, "--format", format];
   if (opts.base) args.push("--base", await realpath(opts.base));
   const launch = buildBundledPythonCommand("quantize.py", args);
-  const env = withOfflineHuggingFaceCacheEnvironment(minimalMachineLearningEnvironment(process.env));
+  const env = offlineExportEnvironment();
   const result = await runLoggedProcess({
     ...launch, stage: "quantize", env: withBundledPythonEnvironment({ ...env, TT_LLAMA_CPP: root }),
   });
@@ -86,8 +87,9 @@ export async function quantizeModel(input: string, opts: Options) {
   const isDecision = existsSync(join(source, "resolved-workflow.json"));
   const config = join(source, "config.json");
   const isAdapter = existsSync(join(source, "adapter_config.json"));
-  const foundationConfig = !isDecision && !isAdapter && existsSync(config)
-    && JSON.parse(await readFile(config, "utf8"))?.depth !== undefined;
+  const metadata = !isDecision && !isAdapter && existsSync(config) ? JSON.parse(await readFile(config, "utf8")) : null;
+  const foundationConfig = ["depth", "width", "heads", "vocab_size", "sequence_length"]
+    .every(key => Number.isInteger(metadata?.[key]));
   const kind = isDecision ? "decision" : foundationConfig ? "foundation" : "gguf";
   const format = opts.format?.toLowerCase() ?? (kind !== "gguf" ? "onnx-int8" : "q4_k_m");
   if (isDecision) {
@@ -117,10 +119,8 @@ export async function quantizeModel(input: string, opts: Options) {
     const path = join(bundle, file);
     const bytes = (await stat(path)).size;
     if (!bytes || !(details.source_bytes > bytes)) throw new Error("Export did not reduce weight size.");
-    const hash = createHash("sha256");
-    for await (const chunk of createReadStream(path)) hash.update(chunk);
     const report = {
-      kind, format, file, sha256: hash.digest("hex"), ...details, model_bytes: bytes,
+      kind, format, file, sha256: await sha256File(path), ...details, model_bytes: bytes,
       reduction_percent: Math.round(1000 * (1 - bytes / details.source_bytes)) / 10,
     };
     await writeFile(join(bundle, "quantization.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });

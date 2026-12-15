@@ -1,9 +1,10 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sha256File } from "./audit.js";
 import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema, type LocalDecisionSpecFile } from "./contracts.js";
 import { canonicalLabel, decisionQuestion, defaultDecisionSpawn, readDecisionPredictions, splitDecisionExamples } from "./decision-runner.js";
 import { resolveDecisionModel } from "./decision-models.js";
@@ -27,8 +28,10 @@ export async function loadCheckpoint(run: string) {
   const workflow = JSON.parse(await readFile(join(run, "resolved-workflow.json"), "utf8"));
   const spec = localDecisionSpecFileSchema.parse(workflow.spec);
   const question = decisionQuestion(spec);
-  if (!isDeepStrictEqual(question, workflow.question)) throw new Error("The saved decision question has changed.");
   const labels = decisionLabels(question);
+  if (!isDeepStrictEqual(question, workflow.question) || !isDeepStrictEqual(labels, decisionLabels(workflow.question))) {
+    throw new Error("The saved decision question has changed.");
+  }
   const steps = stepsSchema.parse(workflow.plan?.steps);
   const training = steps.filter(step => step.uses === "train");
   if (training.length !== 1) throw new Error("Expected one training step in the decision run.");
@@ -98,7 +101,8 @@ export async function profileDecision(run: string, batchSize: number) {
 }
 
 export async function predictDecision(source: TextSource, run: string, batchSize: number, threshold?: number, fallback?: string) {
-  const bundle = existsSync(join(run, "model.onnx")) && !existsSync(join(run, "resolved-workflow.json"));
+  const bundle = !existsSync(join(run, "resolved-workflow.json")) &&
+    (existsSync(join(run, "quantization.json")) || existsSync(join(run, "model.onnx")));
   const model = bundle ? await loadBundle(run) : await loadCheckpoint(run);
   const { labels } = model;
   if (fallback !== undefined && threshold === undefined) throw new Error("--fallback requires --min-confidence.");
@@ -113,7 +117,29 @@ export async function predictDecision(source: TextSource, run: string, batchSize
   }));
 }
 
+// Hash fixed paths only. The manifest must never direct reads outside the bundle.
+export async function decisionSupportHashes(dir: string) {
+  const files = ["question.json", "rl_agent_config.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"];
+  return Object.fromEntries(await Promise.all(files.map(async name => [name, await sha256File(join(dir, name))])));
+}
+
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const decisionManifest = z.object({
+  kind: z.literal("decision"), format: z.literal("onnx-int8"), file: z.literal("model.onnx"),
+  model_bytes: z.number().int().positive(), sha256: digest,
+  support_sha256: z.record(z.string(), digest).optional(),
+});
+
 async function loadBundle(dir: string) {
+  const manifest = decisionManifest.safeParse(JSON.parse(await readFile(join(dir, "quantization.json"), "utf8")));
+  if (!manifest.success) throw new Error("Expected a quantized TT decision bundle.");
+  const { file, model_bytes, sha256, support_sha256 } = manifest.data;
+  const model = join(dir, file);
+  const hashes = await decisionSupportHashes(dir);
+  if ((support_sha256 && !isDeepStrictEqual(hashes, support_sha256)) ||
+      (await stat(model)).size !== model_bytes || await sha256File(model) !== sha256) {
+    throw new Error("Decision bundle contents do not match quantization.json. Restore the complete bundle.");
+  }
   const { instructions, ...fields } = JSON.parse(await readFile(join(dir, "question.json"), "utf8"));
   const question = { ...decisionQuestionSchema.parse(fields), instructions: z.string().parse(instructions) };
   return { question, labels: decisionLabels(question), spec: undefined };

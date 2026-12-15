@@ -35,7 +35,9 @@ thresholds before switching over. The comparison reports changes without
 deciding whether they are acceptable.
 
 Copy the entire output directory to the host that runs your application.
-It includes your instructions and label descriptions. Review these before
+For decision bundles, `tt models predict` checks the model, question,
+configuration and tokenizer against checksums in `quantization.json`.
+The bundle includes your instructions and label descriptions. Review these before
 sharing. Examples, individual predictions and the original weights stay out
 of the bundle. For a Python service install
 `python -m pip install laya==0.3.22 onnxruntime==1.32.0 transformers==5.18.0`.

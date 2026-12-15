@@ -50,23 +50,46 @@ def resolve_base(adapter, base):
             base = Path(snapshot_download(repo, revision=revision, local_files_only=True))
         except FileNotFoundError as error:
             raise ValueError("Pinned base is not cached. Supply its original local snapshot with --base.") from error
-    elif revision and base.parent.name == "snapshots" and base.name != revision:
-        raise ValueError("Local snapshot does not match the adapter's pinned revision.")
+    elif base.parent.name == "snapshots":
+        if revision and base.name != revision:
+            raise ValueError("Local snapshot does not match the adapter's pinned revision.")
+        cache = base.parent.parent.name
+        if repo and cache.startswith("models--") and cache != "models--" + repo.replace("/", "--"):
+            raise ValueError("Local snapshot does not match the adapter's base repository.")
     if (base / "adapter_config.json").exists():
         raise ValueError("Expected the original base checkpoint, not another adapter.")
     check_snapshot(base, repo or "local/model")
-    return base, metrics.get("model_loader", "causal_lm")
+    loader = metrics.get("model_loader", "causal_lm")
+    if loader not in ("causal_lm", "image_text_to_text"):
+        raise ValueError("Unsupported adapter model_loader.")
+    return base, loader
+
+
+def load_adapter_weights(tuned, adapter, mapping):
+    # PeftModel.from_pretrained only warns about missing LoRA tensors and
+    # silently ignores unexpected ones. Inspect the actual load before merging.
+    result = tuned.load_adapter(str(adapter), adapter_name="default", local_files_only=True,
+                                torch_device="cpu", key_mapping=mapping)
+    if result.missing_keys or result.unexpected_keys:
+        raise ValueError(f"Adapter weights do not match the base model. "
+                         f"Missing {result.missing_keys[:3]}, unexpected {result.unexpected_keys[:3]}.")
 
 
 def merge_adapter(adapter, base, destination):
-    from peft import PeftModel
+    from peft import PeftConfig, get_peft_model
     from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
 
     base, loader_name = resolve_base(adapter, base)
     loader = AutoModelForImageTextToText if loader_name == "image_text_to_text" else AutoModelForCausalLM
-    model = loader.from_pretrained(base, local_files_only=True, trust_remote_code=False,
-                                   use_safetensors=True, dtype="auto")
-    tuned = PeftModel.from_pretrained(model, str(adapter), local_files_only=True)
+    model, info = loader.from_pretrained(base, local_files_only=True, trust_remote_code=False,
+                                         use_safetensors=True, dtype="auto", output_loading_info=True)
+    if info["missing_keys"]:
+        raise ValueError(f"Base model is missing weights {list(info['missing_keys'])[:3]}.")
+    config = PeftConfig.from_pretrained(str(adapter), local_files_only=True)
+    config.inference_mode = True
+    mapping = getattr(model, "_checkpoint_conversion_mapping", {})
+    tuned = get_peft_model(model, config)
+    load_adapter_weights(tuned, adapter, mapping)
     merged = tuned.merge_and_unload(safe_merge=True)
     merged.save_pretrained(destination)
     tokenizer = adapter if (adapter / "tokenizer.json").is_file() else base

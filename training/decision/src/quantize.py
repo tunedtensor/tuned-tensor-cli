@@ -10,7 +10,7 @@ from laya.common import build_model
 from laya.onnx_agent import ONNXAgent
 from safetensors.torch import load_file
 
-from common import load_config, read_jsonl, write_jsonl
+from common import load_config, option_labels, read_jsonl, write_jsonl
 from evaluate import predict_rows
 
 
@@ -18,9 +18,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from onnx_export import export_int8
 
 
-def export(checkpoint: Path, output: Path):
+def export(checkpoint: Path, output: Path, question: dict):
     # Avoid Agent's in-place tokenizer compatibility fixes on the source.
     cfg = json.loads((checkpoint / "rl_agent_config.json").read_text(encoding="utf-8"))
+    metadata = cfg.get("tuned_tensor")
+    if metadata is not None and (metadata.get("question_type") != question["type"]
+                                 or metadata.get("labels") != option_labels(question)):
+        raise ValueError("Checkpoint labels or question type do not match this decision run.")
     model = build_model(cfg, encoder_dir=str(checkpoint / "encoder"), pretrained=False)
     model.load_state_dict(load_file(checkpoint / "model.safetensors"), strict=True)
     model.eval()
@@ -48,7 +52,7 @@ def main():
     config = load_config()
     output = Path(config["bundle"])
     if "checkpoint" in config:
-        export(Path(config["checkpoint"]), output)
+        export(Path(config["checkpoint"]), output, config["question"])
     agent = ONNXAgent(str(output), str(output / "model.onnx"))
     rows = read_jsonl(config["inputs_path"])
     predictions = predict_rows(agent, config["question"], rows, config["batch_size"])

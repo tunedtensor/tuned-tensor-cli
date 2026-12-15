@@ -20,7 +20,7 @@ def export(source: Path, tokenizer_path: Path, output: Path):
     model = load_model(source).eval()
     tokenizer = Tokenizer.from_file(str(tokenizer_path))
     if tokenizer.get_vocab_size() != model.config["vocab_size"] or any(
-        tokenizer.token_to_id(token) is None for token in SPECIAL_TOKENS
+        tokenizer.token_to_id(token) != index for index, token in enumerate(SPECIAL_TOKENS)
     ):
         raise ValueError("Supply the training tokenizer.json matching this foundation model.")
     axes = {name: {0: "batch", 1: "sequence"} for name in ("input_ids", "logits")}

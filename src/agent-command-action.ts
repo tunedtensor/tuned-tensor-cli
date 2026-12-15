@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readdir, realpath, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { COMMAND_CATALOG } from "./command-catalog.js";
@@ -202,6 +202,15 @@ export async function prepareCommand(root: string, raw: unknown) {
     if (command === "shell") throw new Error("Interactive commands cannot save JSON.");
     if (!save_as.endsWith(".json")) throw new Error("Choose a new .json file for save_as.");
     await check(save_as, "new");
+  }
+  if (command === "models quantize") {
+    for (const source of [positional[0], values.get("--base")]) {
+      if (!source) continue;
+      const prefix = resolve(cwd, source).normalize("NFC").toLowerCase() + sep;
+      if ([...destinations].some(path => path.startsWith(prefix))) {
+        throw new Error("Choose bundle and report paths outside the source directories.");
+      }
+    }
   }
   const effect = values.has("--port")
     ? "Sends holdout text to the operator of the loopback model server on port " + values.get("--port") + "."

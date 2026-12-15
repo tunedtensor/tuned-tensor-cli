@@ -213,7 +213,8 @@ it("binds quantization approval to the checkpoint and the new bundle directory",
   writeFileSync(join(root, "out", "model.safetensors"), "changed");
   await expect(c.client.approveAction(action!.id, vi.fn())).rejects.toThrow();
   expect(runner).not.toHaveBeenCalled();
-  for (const extra of [["--output", "../escape"], ["--output", "out"], ["--output", "new", "--format", "invalid"], []]) {
+  await expect(prepareCommand(root, { command, args, save_as: "out/report.json" })).rejects.toThrow(/outside/);
+  for (const extra of [["--output", "../escape"], ["--output", "out"], ["--output", "out/model"], ["--output", "new", "--format", "invalid"], []]) {
     await expect(prepareCommand(root, { command, args: ["out", ...extra] })).rejects.toThrow();
   }
 });

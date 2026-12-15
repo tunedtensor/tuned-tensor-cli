@@ -12,7 +12,7 @@ import {
   type LocalDecisionSpecFile,
 } from "./contracts.js";
 import { buildSystemMessage } from "./dataset.js";
-import { minimalMachineLearningEnvironment, withOfflineHuggingFaceCacheEnvironment } from "./huggingface-cache.js";
+import { offlineExportEnvironment } from "./huggingface-cache.js";
 import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
 import { resolveDecisionModel } from "./decision-models.js";
 import { compareEvalReports, deriveSampleSeed, splitSpecExamples } from "./evaluation.js";
@@ -225,7 +225,7 @@ export async function defaultDecisionSpawn(args: DecisionStepSpawnArgs): Promise
     command: launched.command,
     commandArgs: launched.commandArgs,
     env: withDecisionPythonEnvironment(args.entrypoint === "quantize.py"
-      ? withOfflineHuggingFaceCacheEnvironment(minimalMachineLearningEnvironment(process.env)) : process.env),
+      ? offlineExportEnvironment() : process.env),
     logPath: args.logPath,
     stage: args.stepId,
     appendLog: true,
@@ -242,6 +242,9 @@ export async function defaultDecisionSpawn(args: DecisionStepSpawnArgs): Promise
     },
   });
   if (result.exitCode !== 0) {
+    if (args.entrypoint === "quantize.py") {
+      throw new Error("Decision ONNX inference or export failed. " + result.stderr.slice(-2400));
+    }
     throw new Error(
       `Decision step "${args.stepId}" failed (exit ${result.exitCode}). Log: ${args.logPath}${result.stderr ? `\n${result.stderr}` : ""}`,
     );

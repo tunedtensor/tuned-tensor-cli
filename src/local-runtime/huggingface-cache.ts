@@ -98,3 +98,11 @@ export function withOfflineHuggingFaceCacheEnvironment(
     TRANSFORMERS_OFFLINE: "1",
   };
 }
+
+/** Offline export can invoke local third-party tools. Keep Hub credentials out of their environment. */
+export function offlineExportEnvironment(): NodeJS.ProcessEnv {
+  const env = withOfflineHuggingFaceCacheEnvironment(minimalMachineLearningEnvironment(process.env));
+  delete env.HF_TOKEN;
+  env.HF_HUB_DISABLE_IMPLICIT_TOKEN = "1";
+  return env;
+}

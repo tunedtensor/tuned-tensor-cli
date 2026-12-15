@@ -43,6 +43,7 @@ class FoundationExportTests(unittest.TestCase):
             self.assertLess(np.linalg.norm(expected - actual) / np.linalg.norm(expected), 0.02)
 
     def test_rejects_incompatible_tokenizer_and_untied_weights(self):
+        from quantize import export as quantize
         from safetensors.torch import load_file, save_file
         from tokenizers import Tokenizer, models
 
@@ -71,6 +72,8 @@ class FoundationExportTests(unittest.TestCase):
             save_file(weights, str(weights_path))
             with self.assertRaisesRegex(ValueError, 'tied embedding weights'):
                 export()
+            with self.assertRaisesRegex(ValueError, 'tied embedding weights'):
+                quantize(root / 'checkpoint', tokenizer_path, root / 'bundle')
 
     def test_export_preserves_logits_cached_generation_and_chat_tokens(self):
         torch.manual_seed(7)
