@@ -117,7 +117,8 @@ Inno Setup 7 installed (or supply `-CompilerPath`). Version 7 is required for
 CI downloads a pinned compiler and verifies its SHA-256. Outputs are under
 `windows-dist/`.
 
-The Windows CI job runs on PRs and gates npm releases. It tests the built
+The Windows suite runs on [Windows-related PRs and manual compatibility runs](testing.md#installation-and-ci).
+It also gates every npm release. It tests the built
 installer in PowerShell 5.1 and 7: repeated install, private runtime without
 system Node on PATH, CLI inspection and dry-run, upgrade ownership, and uninstall
 with unrelated PATH entries and user data preserved. It also exercises npm

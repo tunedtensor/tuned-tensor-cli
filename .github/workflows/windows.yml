@@ -2,6 +2,23 @@ name: Windows package
 
 on:
   workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows.yml'
+      - '.github/workflows/publish.yml'
+      - 'packaging/windows/**'
+      - 'scripts/*.ps1'
+      - 'scripts/*windows*'
+      - 'scripts/*winget*'
+      - 'scripts/npm-package-fixture.mjs'
+      - 'src/**/*windows*'
+      - 'test/**/*windows*'
+      - 'src/__tests__/winget.test.ts'
+
+concurrency:
+  group: windows-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read

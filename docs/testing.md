@@ -28,13 +28,40 @@ The adapter workflow test changes the evaluator source in a temporary copy
 and checks that predictions refresh while verified training stays reusable.
 
 `test:workflows` is a subset of `test:cli`, so `npm test` already includes it.
-The existing PR and npm publishing workflows run typecheck, `npm test`, and
-build; no separate opt-in CI job is needed to enforce the new tests. CI also
-installs the packed npm artifact on Linux/macOS and Node 22/24 to check the
-shipped entrypoint. The reusable Windows job checks native npm installs and the
-bundled installer from PowerShell 5.1 and 7, including repeated installation,
-pipeline previews, upgrade ownership, PATH handling and uninstall. It gates
-publication too; see [Windows release checks](windows.md#release-and-winget-maintenance).
+
+## Installation and CI
+
+Ordinary PRs and pushes to `main` run one Linux job on Node 22. Reproduce
+it in a clean checkout with Node, Bash, uv and the Linux test tools installed.
+
+```bash
+npm ci --no-audit --no-fund
+npm run check
+npm run test:package
+```
+
+The package check uses the build in `dist`. It packs the CLI once, installs it
+in a temporary consumer project, audits production dependencies and exercises
+the installed commands. The audit fails on high or critical findings. This
+requires registry access and leaves your global installation alone.
+
+For install and reinstall coverage on Linux or macOS, run
+`npm run test:package -- --upgrade` after building. Both global installs
+use the same temporary prefix. On macOS the check also exercises uppercase
+`TT` on the standard case-insensitive filesystem.
+
+For the full compatibility run, select **Actions → CI → Run workflow** and
+choose a branch, or use `gh workflow run ci.yml --ref <branch>`. This adds
+Node 24 on Linux, Node 22 and 24 on macOS, and the native Windows suite.
+Use it before a release or when changing cross-platform behavior. A manual
+run has a separate concurrency group so a push does not cancel it.
+
+PRs that touch the Windows installer, native helpers, related tests or
+release workflows also run the [Windows workflow](../.github/workflows/windows.yml).
+The [publication workflow](../.github/workflows/publish.yml) always requires
+the full Windows checks and the Linux typecheck, tests and build. See
+[Windows release checks](windows.md#release-and-winget-maintenance).
+
 Windows CLI checks build one npm artifact per architecture. Installer packaging
 reuses that tested artifact, and npm lifecycle checks run alongside installer
 work instead of waiting for it. Each architecture uses one isolated prefix for
@@ -47,8 +74,7 @@ and its own manifest/integrity. This follows the published-package install path
 and avoids npm's repeated full-tree extraction to inspect a local tarball.
 Dependencies continue to resolve from the public npm registry. Linux/macOS smoke
 checks retain direct tarball installation coverage.
-Superseded PR CI runs are cancelled. The longer job timeout is a ceiling for slow
-hosted runners, not a substitute for the command deadlines or performance logs.
+Superseded PR runs are cancelled.
 Windows x64 and ARM64 run the full CLI suite, including deterministic agent
 conversations and the native directory-handle write implementation. Linux-only
 rsync/shell transport fixtures remain in the Linux gate. File-symlink fixtures
@@ -393,7 +419,8 @@ profiles, CUDA/MPS availability, failed runtime probes, missing dependencies,
 CPU core counts, free RAM/VRAM, unified memory, cache disk pressure and legacy
 snapshots. Terminal rendering is checked at narrow and wide widths.
 
-CI runs this suite on real Ubuntu, macOS and Windows runners. Each job also
+The Linux and Windows CLI suites include this test. The full compatibility
+run also checks it on a native macOS runner with Node 22. Each platform
 samples its actual CPU/RAM/OS, handles absent optional programs, and persists
 and reloads a hardware report. These checks do not certify CUDA/MPS training
 on those runners. Real model training/evaluation remains a separate validation;
