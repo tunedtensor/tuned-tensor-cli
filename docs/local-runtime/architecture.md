@@ -151,7 +151,12 @@ fingerprint do not resume. Adapter contents are hashed before candidate
 checkpoint reuse, so retraining at the same path cannot reuse old answers.
 Per-run checkpoints live in `inference-checkpoints/` in the run directory;
 retrying the same saved run request reuses them. A new training run has a new
-candidate identity. Completed baseline reports retain their existing cache.
+candidate identity. Both the completed baseline cache and partial prediction
+checkpoints include a fingerprint of the evaluator, its shared model code
+and the locked runtime. An evaluator-only edit invalidates both while keeping
+verified training reusable. Before scoring, TT checks the worker response
+against the request ID, protocol, provider, model, base revision, adapter
+path and generation settings.
 Checkpoints contain generated text; remove them when no longer needed.
 
 For a smoke run, explicitly set a small deterministic sample, for example:

@@ -1,3 +1,4 @@
+import { loadDecisionRun } from "../local-runtime/decision-inference.js";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -185,6 +186,20 @@ describe("decision pipeline runner", () => {
       split: { train: 8, eval: 2 },
     });
     if (process.platform !== "win32") expect((await stat(String(train!.config.train_path))).mode & 0o077).toBe(0);
+  });
+
+  it("binds the decision holdout to the evaluated checkpoint contents", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-checkpoint-"));
+    dirs.push(dir);
+    const spec = decisionSpec();
+    const truth = new Map(spec.examples.map(example => [example.input, example.output.toLowerCase()]));
+    const run = await runDecisionPipeline({
+      spec, plan: createExecutionPlan(canonicalPipeline("local")),
+      specPath: join(dir, "tunedtensor.json"), spawnStep: mockSpawn([], truth),
+    });
+    expect((await loadDecisionRun(run.run_dir)).checkpointVerified).toBe(true);
+    await writeFile(join(run.model_dir!, "model.safetensors"), "changed");
+    await expect(loadDecisionRun(run.run_dir)).rejects.toThrow(/checkpoint has changed/);
   });
 
   it("refuses to reuse an existing run directory", async () => {

@@ -17,6 +17,16 @@ npm run test:workflows # Focused workflow contracts
 npm run check          # Typecheck, all tests, and build
 ```
 
+Each Python suite uses its own frozen uv environment. Run `npm run test:adapter`,
+`npm run test:foundation` or `npm run test:decision` to test one engine.
+The Nemotron template tests require the pinned tokenizer snapshot in the local
+Hugging Face cache and skip when it is absent.
+
+When replacing a worker, update its local imports in
+[`worker-fingerprint.ts`](../src/local-runtime/worker-fingerprint.ts).
+The adapter workflow test changes the evaluator source in a temporary copy
+and checks that predictions refresh while verified training stays reusable.
+
 `test:workflows` is a subset of `test:cli`, so `npm test` already includes it.
 The existing PR and npm publishing workflows run typecheck, `npm test`, and
 build; no separate opt-in CI job is needed to enforce the new tests. CI also

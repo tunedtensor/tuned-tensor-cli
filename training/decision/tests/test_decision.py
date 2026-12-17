@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 from laya.common import DecisionModel
@@ -21,7 +22,7 @@ from transformers import AutoModel, ModernBertConfig, PreTrainedTokenizerFast
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
-from common import label_index, option_labels  # noqa: E402
+from common import label_index, option_labels, resolve_checkpoint_dir  # noqa: E402
 
 WORDS = [
     "[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]",
@@ -74,6 +75,17 @@ def run(script: str, config: dict, directory: Path) -> None:
     completed = subprocess.run([sys.executable, str(SRC / script), "--config", str(path)], capture_output=True, text=True)
     if completed.returncode != 0:
         raise AssertionError(completed.stdout + completed.stderr)
+
+
+class CheckpointTests(unittest.TestCase):
+    def test_pinned_revision_uses_cached_snapshot_offline(self):
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as cache:
+            snapshot = Path(cache) / "models--example--local" / "snapshots" / revision
+            snapshot.mkdir(parents=True)
+            with patch("huggingface_hub.constants.HF_HUB_CACHE", cache), \
+                    patch("huggingface_hub.constants.HF_HUB_OFFLINE", True):
+                self.assertEqual(resolve_checkpoint_dir("example/local", revision), snapshot)
 
 
 class LabelTests(unittest.TestCase):

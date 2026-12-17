@@ -61,6 +61,14 @@ stages are skipped. An interrupted pretrain stage restores the newest complete
 checkpoint with matching configuration. Changing model, optimizer, tokenizer,
 data manifest, or schedule settings requires a new run directory.
 
+Before the first stage, TT records SHA-256 fingerprints of the selected
+workers, their locked dependencies and the training and validation files
+they use in `resolved-workflow.json`. Resume reads those files again, even
+for completed stages. Allow time for this scan on large corpora. If the
+inputs changed, use a fresh directory. For an older run without fingerprints,
+resume with its original TT version or start a new run. Keep the original
+directory intact.
+
 Recovery data is stored under `pretrain/recovery/`:
 
 - `pretrain-tokens.bin` and its source/tokenizer manifest;

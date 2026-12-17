@@ -81,6 +81,11 @@ remains readable with a warning; migrate it before adding inline runtime or
 evaluation settings. See [single-file examples](../examples/single-spec) and the
 [spec workflow](spec-workflow.md).
 
+With a spec, validation, planning, dry runs and execution check whether the
+selected engine supports each retained step. For example, the foundation
+runner rejects `compare`. A standalone recipe without a spec can only be
+checked against the portable pipeline contract.
+
 `--only` and `--skip` preserve dependency safety: a selected step cannot refer
 to an omitted predecessor. Keep step targets local and configure `runtime.gpu` in
 `tunedtensor.json` to execute GPU work on your AWS instance. Adapter and

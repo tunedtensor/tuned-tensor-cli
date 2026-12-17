@@ -4,7 +4,7 @@ import { Command } from "commander";
 import {
   canonicalFoundationPipeline,
   canonicalPipeline,
-  createExecutionPlan,
+  createRunPlan,
   isFoundationPipeline,
   parsePipeline,
   pipelineFromFoundationHyperparameters,
@@ -218,6 +218,7 @@ export function registerPipelineCommands(parent: Command): void {
     .action(async (options: { file?: string; spec: string }, command: Command) => {
       try {
         const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+        createRunPlan(input, document);
         const host_warnings = await hostWarningsForPipeline(document, input);
         if (isJsonMode()) {
           return printJson({ valid: true, errors: [], spec, host_warnings });
@@ -239,7 +240,7 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--skip <ids>", "Comma-separated step IDs to omit")
     .action(async (options: { file?: string; spec: string; only?: string; skip?: string }, command: Command) => {
       const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
-      const plan = createExecutionPlan(document, { only: parseList(options.only), skip: parseList(options.skip) });
+      const plan = createRunPlan(input, document, { only: parseList(options.only), skip: parseList(options.skip) });
       outputPlan({ ...plan, ...(spec ? { spec } : {}) }, await hostWarningsForPipeline(document, input));
     });
 
@@ -261,7 +262,7 @@ export function registerPipelineCommands(parent: Command): void {
       }
       const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
       const { config } = await resolveProjectConfig(options.spec, options.config, printPipelineWarning, input);
-      const plan = createExecutionPlan(document, { only: parseList(options.only), skip: parseList(options.skip) });
+      const plan = createRunPlan(input, document, { only: parseList(options.only), skip: parseList(options.skip) });
       const hostWarnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
       if (options.dryRun || config.dryRun) {
         if (isJsonMode()) {

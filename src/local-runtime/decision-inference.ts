@@ -4,10 +4,9 @@ import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256File } from "./audit.js";
+import { sha256File, sha256Path } from "./audit.js";
 import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema, type LocalDecisionSpecFile } from "./contracts.js";
 import { canonicalLabel, decisionQuestion, defaultDecisionSpawn, readDecisionPredictions, splitDecisionExamples } from "./decision-runner.js";
-import { resolveDecisionModel } from "./decision-models.js";
 import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
 import { deriveSampleSeed } from "./evaluation.js";
 import { predictionRows, type TextSource } from "./dataset-preparation.js";
@@ -26,7 +25,15 @@ const stepsSchema = z.array(z.object({
 
 export async function loadCheckpoint(run: string) {
   const workflow = JSON.parse(await readFile(join(run, "resolved-workflow.json"), "utf8"));
+  if (workflow.spec?.engine !== "decision") {
+    const hint = workflow.spec?.engine === "foundation"
+      ? "For foundation export use the step's output directory and --tokenizer."
+      : "For adapter export use the training/model directory.";
+    throw new Error("Expected a decision run. " + hint);
+  }
   const spec = localDecisionSpecFileSchema.parse(workflow.spec);
+  const base = z.object({ id: z.literal(spec.base_model), revision: z.string().regex(/^[a-f0-9]{40}$/i) })
+    .optional().parse(workflow.model);
   const question = decisionQuestion(spec);
   const labels = decisionLabels(question);
   if (!isDeepStrictEqual(question, workflow.question) || !isDeepStrictEqual(labels, decisionLabels(workflow.question))) {
@@ -36,11 +43,11 @@ export async function loadCheckpoint(run: string) {
   const training = steps.filter(step => step.uses === "train");
   if (training.length !== 1) throw new Error("Expected one training step in the decision run.");
   const train = training[0]!.id;
-  return { spec, labels, question, steps, train, checkpoint: join(run, train, "model") };
+  return { spec, base, labels, question, steps, train, checkpoint: join(run, train, "model") };
 }
 
 export async function loadDecisionRun(run: string) {
-  const { spec, labels, question, steps, train, checkpoint } = await loadCheckpoint(run);
+  const { spec, base, labels, question, steps, train, checkpoint } = await loadCheckpoint(run);
   const candidates = steps.filter(step => step.uses === "evaluate" && typeof step.with?.model === "object" &&
     step.with.model.from === train + ".model");
   if (candidates.length !== 1) throw new Error("Expected one evaluation of the trained checkpoint.");
@@ -53,14 +60,19 @@ export async function loadDecisionRun(run: string) {
       rows.some((row, i) => report.results[i].prompt !== row.input || report.results[i].expected !== row.output ||
         !labels.includes(report.results[i].actual))) throw new Error("Candidate report does not match the frozen holdout.");
   const tuned: string[] = report.results.map((row: { actual: string }) => row.actual);
-  return { spec, checkpoint, question, labels, rows, tuned, performance: report.decision_metrics?.performance };
+  // Older runs have no digest. Keep them readable without claiming verification.
+  const checkpointVerified = report.checkpoint_sha256 !== undefined;
+  if (checkpointVerified && report.checkpoint_sha256 !== await sha256Path(checkpoint)) {
+    throw new Error("The decision checkpoint has changed since candidate evaluation.");
+  }
+  return { spec, base, checkpoint, checkpointVerified, question, labels, rows, tuned,
+    performance: report.decision_metrics?.performance };
 }
 
 interface InputRow { id: string; input: string }
 
-async function infer(checkpoint: string, spec: LocalDecisionSpecFile, rows: InputRow[], batchSize: number, base = false) {
+async function infer(checkpoint: string, spec: LocalDecisionSpecFile, rows: InputRow[], batchSize: number, base?: { id: string; revision: string }) {
   return privately(async dir => {
-    const model = resolveDecisionModel(spec.base_model);
     const inputs = join(dir, "inputs.jsonl");
     const output = join(dir, "predictions.jsonl");
     const metrics = join(dir, "metrics.json");
@@ -68,7 +80,7 @@ async function infer(checkpoint: string, spec: LocalDecisionSpecFile, rows: Inpu
     // Never forward group IDs or expected labels to inference.
     await writeFile(inputs, rows.map(({ id, input }) => JSON.stringify({ id, input })).join("\n") + "\n", { mode: 0o600 });
     await writeFile(configPath, JSON.stringify({
-      ...(base ? { model: model.id, revision: model.revision } : { model: checkpoint }),
+      ...(base ? { model: base.id, revision: base.revision } : { model: checkpoint }),
       question: decisionQuestion(spec), device: spec.hyperparameters?.device ?? "auto",
       batch_size: batchSize, cache_casts: true, inputs_path: inputs, output_path: output, metrics_path: metrics,
     }), { mode: 0o600 });
@@ -88,16 +100,18 @@ async function infer(checkpoint: string, spec: LocalDecisionSpecFile, rows: Inpu
 }
 
 export async function profileDecision(run: string, batchSize: number) {
-  const { spec, checkpoint, labels, rows, tuned } = await loadDecisionRun(run);
+  const { spec, base: savedBase, checkpoint, checkpointVerified, labels, rows, tuned } = await loadDecisionRun(run);
+  if (!savedBase) throw new Error("The original base model revision is missing. Cannot reproduce this benchmark.");
   const profile = async (base: boolean) => {
-    const { predictions, performance } = await infer(checkpoint, spec, rows, batchSize, base);
+    const { predictions, performance } = await infer(checkpoint, spec, rows, batchSize, base ? savedBase : undefined);
     const actual = predictions.map(p => p.prediction);
     return {
       ...classificationMetrics(labels, rows.map(row => row.output), actual), performance,
       ...(!base ? { changed_vs_pipeline: actual.filter((label, i) => label !== tuned[i]).length } : {}),
     };
   };
-  return { count: rows.length, baseline: await profile(true), candidate: await profile(false) };
+  return { count: rows.length, base_model_revision: savedBase.revision, checkpoint_verified: checkpointVerified,
+    baseline: await profile(true), candidate: await profile(false) };
 }
 
 export async function predictDecision(source: TextSource, run: string, batchSize: number, threshold?: number, fallback?: string) {

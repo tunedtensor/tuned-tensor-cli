@@ -363,6 +363,48 @@ describe("foundation pipeline runner", () => {
     expect(report.steps).toHaveLength(plan.steps.length);
   });
 
+  it.each(["corpus_path", "validation_path"] as const)("checks %s content before reusing completed steps", async field => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-foundation-inputs-"));
+    dirs.push(dir);
+    const data = join(dir, "data");
+    await mkdir(data);
+    const path = join(data, "rows.txt");
+    await writeFile(path, "old");
+    const input = {
+      spec: { ...spec, foundation: { ...spec.foundation, [field]: field === "corpus_path" ? data : path } },
+      plan: createExecutionPlan(pipelineFromFoundationHyperparameters(spec.name, spec.foundation)),
+      specPath: join(dir, "spec.json"), outputDir: join(dir, "run"), spawnStep: mockSpawn,
+    };
+    await runFoundationPipeline(input);
+    const original = await readFile(join(input.outputDir, "resolved-workflow.json"), "utf8");
+    await writeFile(path, "new");
+    await expect(runFoundationPipeline({ ...input, resume: true })).rejects.toThrow(/changed.*new run/i);
+    expect(await readFile(join(input.outputDir, "resolved-workflow.json"), "utf8")).toBe(original);
+    await writeFile(path, "old");
+    await writeFile(join(data, "notes.md"), "ignored");
+    await runFoundationPipeline({ ...input, resume: true, spawnStep: async () => { throw Error("unexpected launch"); } });
+  });
+
+  it("requires matching worker fingerprints even after an interrupted launch", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-foundation-workers-"));
+    dirs.push(dir);
+    const input = {
+      spec, specPath: join(dir, "spec.json"), outputDir: join(dir, "run"),
+      plan: createExecutionPlan(pipelineFromFoundationHyperparameters(spec.name, spec.foundation)),
+      spawnStep: async () => { throw Error("interrupted"); },
+    };
+    await expect(runFoundationPipeline(input)).rejects.toThrow("interrupted");
+    const path = join(input.outputDir, "resolved-workflow.json");
+    const workflow = JSON.parse(await readFile(path, "utf8"));
+    expect(workflow.inputs.workers.tokenize).toMatch(/^[a-f0-9]{64}$/);
+    workflow.inputs.workers.tokenize = "0".repeat(64);
+    await writeFile(path, JSON.stringify(workflow));
+    await expect(runFoundationPipeline({ ...input, resume: true })).rejects.toThrow(/tokenize worker changed/);
+    delete workflow.inputs;
+    await writeFile(path, JSON.stringify(workflow));
+    await expect(runFoundationPipeline({ ...input, resume: true })).rejects.toThrow(/lacks input/);
+  });
+
   it("resumes verified stages and reruns only an interrupted pretrain step", async () => {
     const dir = await mkdtemp(join(tmpdir(), "tt-foundation-resume-"));
     dirs.push(dir);

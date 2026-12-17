@@ -33,8 +33,22 @@ export interface RunComparison {
   notes: string[];
 }
 
-function byPrompt(report: EvalReport): Map<string, EvalExampleResult> {
-  return new Map(report.results.map((result) => [result.prompt, result]));
+// Older reports have no persistent row ID. A repeated prompt is ambiguous,
+// even if its final occurrence happens to have the expected reference.
+function byPrompt(report: EvalReport) {
+  const rows = new Map<string, EvalExampleResult | null>();
+  for (const row of report.results) rows.set(row.prompt, rows.has(row.prompt) ? null : row);
+  return rows;
+}
+
+function compatibleScoring(a: EvalReport, b: EvalReport): boolean {
+  if (a.inference_provider === "none" || b.inference_provider === "none"
+    || a.scoring_method === "heuristic" || a.scoring_method !== b.scoring_method
+    || (a.scoring_mode ?? a.scoring_method) !== (b.scoring_mode ?? b.scoring_method)) return false;
+  if (a.scoring_method !== "json_fields") return true;
+  const left = a.json_field_metrics?.fields;
+  const right = b.json_field_metrics?.fields;
+  return !!left && !!right && JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 }
 
 function avg(values: number[]): number | null {
@@ -55,54 +69,56 @@ function summarizeRun(report: RunReport): RunSummary {
   };
 }
 
-function subsetSide(
-  prompts: string[],
-  baseline: Map<string, EvalExampleResult>,
-  candidate: Map<string, EvalExampleResult>,
-): SubsetSide {
-  const candidateResults = prompts
-    .map((prompt) => candidate.get(prompt))
-    .filter((result): result is EvalExampleResult => Boolean(result));
+function subsetSide(rows: EvalExampleResult[], baseline: ReturnType<typeof byPrompt>): SubsetSide {
+  const matched = rows.flatMap(row => {
+    const before = baseline.get(row.prompt);
+    return before && before.expected === row.expected ? [before.score] : [];
+  });
   return {
-    baseline_avg_score: avg(prompts
-      .map((prompt) => baseline.get(prompt)?.score)
-      .filter((score): score is number => typeof score === "number")),
-    candidate_avg_score: avg(candidateResults.map((result) => result.score)),
-    candidate_avg_token_f1: avg(candidateResults.map((result) => tokenF1(result.expected, result.actual))),
+    baseline_avg_score: matched.length === rows.length ? avg(matched) : null,
+    candidate_avg_score: avg(rows.map(row => row.score)),
+    candidate_avg_token_f1: avg(rows.map(row => tokenF1(row.expected, row.actual))),
   };
 }
 
-/**
- * Aligns two run reports on their shared eval prompts so recipe changes can
- * be compared apples-to-apples even when the eval set grew or shifted between
- * runs. Headline avg_score_delta values are not comparable across different
- * eval subsets; the shared subset is.
- */
+/** Pair only unambiguous rows with identical inputs, references and scoring rules. */
 export function compareRuns(a: RunReport, b: RunReport): RunComparison {
   const aCandidate = byPrompt(a.candidate);
   const bCandidate = byPrompt(b.candidate);
-  const aBaseline = byPrompt(a.baseline);
   const bBaseline = byPrompt(b.baseline);
-  const sharedPrompts = [...bCandidate.keys()].filter((prompt) => aCandidate.has(prompt));
-  const bOnlyPrompts = [...bCandidate.keys()].filter((prompt) => !aCandidate.has(prompt));
-
-  const sharedA = subsetSide(sharedPrompts, aBaseline, aCandidate);
-  const sharedB = subsetSide(sharedPrompts, bBaseline, bCandidate);
-  const runA = summarizeRun(a);
-  const runB = summarizeRun(b);
+  const comparable = compatibleScoring(a.candidate, b.candidate);
+  const pairsA: EvalExampleResult[] = [];
+  const pairsB: EvalExampleResult[] = [];
+  const bOnly: EvalExampleResult[] = [];
+  let aOnly = 0;
+  let duplicates = 0;
+  let changed = 0;
+  for (const prompt of new Set([...aCandidate.keys(), ...bCandidate.keys()])) {
+    const left = aCandidate.get(prompt);
+    const right = bCandidate.get(prompt);
+    if (left === null || right === null) duplicates++;
+    else if (!right) aOnly++;
+    else if (!left) bOnly.push(right);
+    else if (left.expected !== right.expected) changed++;
+    else if (comparable) {
+      pairsA.push(left);
+      pairsB.push(right);
+    }
+  }
 
   const notes: string[] = [];
-  if (bOnlyPrompts.length > 0) {
-    notes.push(
-      `run_b evaluated ${bOnlyPrompts.length} example(s) run_a never saw; headline avg_score_delta values `
-      + "are not directly comparable across the two runs. Use the shared subset for recipe comparisons.",
-    );
-  }
+  if (!comparable) notes.push("Incompatible scoring rules or dry-run results. No shared scores were computed.");
+  if (duplicates) notes.push(`Excluded ${duplicates} duplicate prompt(s) with ambiguous matches.`);
+  if (changed) notes.push(`Excluded ${changed} prompt(s) with changed reference answers.`);
+  if (aOnly || bOnly.length) notes.push(`${aOnly} example(s) in run_a only and ${bOnly.length} in run_b only.`);
+  if (notes.length) notes.unshift("Headline scores are not directly comparable. Use the shared subset if available.");
+  const sharedA = subsetSide(pairsA, byPrompt(a.baseline));
+  const sharedB = subsetSide(pairsB, bBaseline);
   return {
-    run_a: runA,
-    run_b: runB,
+    run_a: summarizeRun(a),
+    run_b: summarizeRun(b),
     shared: {
-      examples: sharedPrompts.length,
+      examples: pairsA.length,
       run_a: sharedA,
       run_b: sharedB,
       candidate_avg_score_delta:
@@ -114,7 +130,7 @@ export function compareRuns(a: RunReport, b: RunReport): RunComparison {
           ? sharedB.candidate_avg_token_f1 - sharedA.candidate_avg_token_f1
           : null,
     },
-    b_only: { examples: bOnlyPrompts.length, ...subsetSide(bOnlyPrompts, bBaseline, bCandidate) },
+    b_only: { examples: bOnly.length, ...subsetSide(bOnly, bBaseline) },
     notes,
   };
 }

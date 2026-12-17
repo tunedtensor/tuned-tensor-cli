@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   canonicalJson,
-  createExecutionPlan,
+  createRunPlan,
   pipelineForRunInput,
   type ExecutionPlan,
   type Pipeline,
@@ -202,7 +202,7 @@ export async function prepareLocalPipelineAction(args: {
     : configForSpec(input.spec, spec.path);
 
   const pipeline = pipelineForRunInput(input, args.pipeline);
-  const plan = createExecutionPlan(pipeline);
+  const plan = createRunPlan(input, pipeline);
   const remote = plan.steps.find((step) => step.target !== "local");
   if (remote) {
     throw new Error(

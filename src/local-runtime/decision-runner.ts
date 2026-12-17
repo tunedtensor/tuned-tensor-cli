@@ -1,8 +1,9 @@
+import { sha256Path } from "./audit.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { DEFAULT_DECISION_RUNS_DIR } from "../paths.js";
-import type { ExecutionPlan } from "../pipeline.js";
+import { assertDecisionPlanSupported, type ExecutionPlan } from "../pipeline.js";
 import { fileUri } from "./artifacts.js";
 import {
   decisionLabels,
@@ -84,17 +85,6 @@ export interface Prediction {
 }
 
 const PROBABILITY_FLOOR = 1e-6;
-
-function assertDecisionPlanSupported(plan: ExecutionPlan): void {
-  for (const step of plan.steps) {
-    if (step.uses === "evaluate" && step.with.evaluator !== "behavior") {
-      throw new Error(`Decision runner evaluates with the behavior evaluator; step ${step.id} uses ${step.with.evaluator}.`);
-    }
-    if (!["train", "evaluate", "compare"].includes(step.uses)) {
-      throw new Error(`Decision runner does not implement ${step.uses} (step ${step.id}).`);
-    }
-  }
-}
 
 /** The typed question the model answers; the shared behavior fields become its instructions. */
 export function decisionQuestion(spec: LocalDecisionSpecFile): DecisionQuestion & { instructions: string } {
@@ -419,7 +409,10 @@ export async function runDecisionPipeline(args: {
         sampleSeed: seed,
         batchSize: hp.eval_batch_size ?? 16,
       });
-      await writePrivateJson(reportPath, { ...scored.report, decision_metrics: scored.metrics });
+      await writePrivateJson(reportPath, {
+        ...scored.report, decision_metrics: scored.metrics,
+        ...(modelDir ? { checkpoint_sha256: await sha256Path(modelDir) } : {}),
+      });
       reports.set(step.id, scored);
       steps.push({ id: step.id, uses: step.uses, model: modelDir ?? model.id, report: scored.report, decision_metrics: scored.metrics });
       continue;

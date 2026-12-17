@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 
@@ -113,6 +113,20 @@ export function verifyEventChain(events: ReadonlyArray<Record<string, unknown>>)
 export async function sha256File(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+/** Preserve the foundation manifest format. A checkpoint tree must be self-contained. */
+export async function sha256Path(path: string): Promise<string> {
+  const info = await lstat(path);
+  if (info.isSymbolicLink()) throw new Error(`Artifacts must not contain symbolic links: ${path}`);
+  if (info.isFile()) return sha256File(path);
+  if (!info.isDirectory()) throw new Error(`Expected a regular file or directory: ${path}`);
+  const hash = createHash("sha256");
+  for (const name of (await readdir(path)).sort()) {
+    hash.update(name);
+    hash.update(await sha256Path(join(path, name)));
+  }
   return hash.digest("hex");
 }
 

@@ -153,6 +153,15 @@ Benchmarking also requires one evaluation of the trained model. TT checks
 the saved question, held-out inputs and expected labels against the run.
 The first two commands repeat inference on both checkpoints, reusing CUDA
 weight casts where supported, and report any changes in candidate predictions.
+They use the base revision saved with the run. A missing revision prevents
+a reproducible two-checkpoint benchmark. Set `HF_HUB_OFFLINE=1` to use an
+already cached snapshot of that revision.
+
+New candidate reports record a digest of the complete tuned checkpoint.
+Benchmarking and `models quantize --check-holdout` reject changed checkpoints.
+For older reports without a digest, the benchmark and export holdout results
+show `checkpoint_verified: false`.
+
 Measure batch size one for interactive use. Nearest-rank p50 and p95 include
 tokenization and prediction and exclude model loading, file I/O, redaction
 and three warm-up calls. Rows per second uses the sum of timed calls.

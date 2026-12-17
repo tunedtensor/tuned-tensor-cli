@@ -33,7 +33,7 @@ if sys.argv[1:] == ["--version"]:
 input_path = sys.argv[sys.argv.index("--input") + 1]
 output_path = sys.argv[sys.argv.index("--output") + 1]
 payload = json.load(open(input_path))
-assert payload["protocol_version"] == 2
+assert payload["protocol_version"] == 3
 assert payload["model_loader"] == "causal_lm"
 assert payload["trust_remote_code"] is False
 assert all(set(example) == {"id", "input"} for example in payload["examples"])
@@ -99,14 +99,22 @@ print(json.dumps({
     "HF_HOME": os.environ.get("HF_HOME"),
     "HF_HUB_CACHE": os.environ.get("HF_HUB_CACHE"),
 }))
-json.dump({
+response = {
+    "protocol_version": payload["protocol_version"],
+    "request_id": payload["request_id"],
+    "base_model_revision": payload.get("base_model_revision"),
     "provider": "transformers",
     "model_id": payload["model_id"],
     "base_model": payload["base_model"],
     "adapter_path": payload.get("adapter_path"),
     "generation_config": payload["generation"],
     "results": results,
-}, open(output_path, "w"))
+}
+if mode.startswith("wrong-"):
+    response[mode[6:]] = "other"
+if mode == "missing-identity":
+    response = {"results": results}
+json.dump(response, open(output_path, "w"))
 `, "utf8");
   await chmod(path, 0o755);
   process.env.PATH = `${root}${delimiter}${inheritedPath}`;
@@ -317,6 +325,15 @@ test("strict evaluator output rejects incomplete, duplicate, and malformed predi
   try {
     await writeFakeUv(root);
     const cases = [
+      ["missing-identity", /identity/],
+      ["wrong-provider", /identity/],
+      ["wrong-model_id", /identity/],
+      ["wrong-base_model", /identity/],
+      ["wrong-base_model_revision", /identity/],
+      ["wrong-adapter_path", /identity/],
+      ["wrong-request_id", /identity/],
+      ["wrong-protocol_version", /identity/],
+      ["wrong-generation_config", /identity/],
       ["short", /returned 1 predictions; expected 2/],
       ["duplicate", /duplicate id/],
       ["bad-actual", /must include string actual/],
@@ -497,7 +514,15 @@ test("baseline cache reuses a report only for identical stable inputs", { skip: 
       const [cacheFile] = await readdir(cacheRoot);
       assert.equal((await stat(config.storeRoot!)).mode & 0o777, 0o700);
       assert.equal((await stat(cacheRoot)).mode & 0o777, 0o700);
-      assert.equal((await stat(join(cacheRoot, cacheFile!))).mode & 0o777, 0o600);
+      const cachePath = join(cacheRoot, cacheFile!);
+      assert.equal((await stat(cachePath)).mode & 0o777, 0o600);
+      const cached = JSON.parse(await readFile(cachePath, "utf8"));
+      cached.results[0].expected = "different";
+      await writeFile(cachePath, JSON.stringify(cached));
+      const refreshed = await evaluateExamples({ ...common, outputPath: join(root, "refreshed.json") });
+      assert.equal(refreshed.cached, undefined);
+      assert.equal(refreshed.results[0].expected, "hi");
+      assert.equal(await readFile(counter, "utf8"), "2");
     }
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -554,9 +579,12 @@ test("baseline cache keys include revision, source fingerprint, inference, and s
     evalSampleSeed: 123,
     config: localRunnerConfigSchema.parse({}),
     packageVersion: "0.3.0",
+    baseModelId: "Qwen/Qwen3.5-2B",
+    workerSha256: "worker-a",
   };
   const first = baselineCacheKey(base);
   assert.equal(first, baselineCacheKey(base));
+  assert.notEqual(first, baselineCacheKey({ ...base, workerSha256: "worker-b" }));
   assert.notEqual(first, baselineCacheKey({ ...base, baseModelRevision: "revision-b" }));
   assert.notEqual(first, baselineCacheKey({ ...base, sourceFingerprint: `${root}-other` }));
   assert.notEqual(first, baselineCacheKey({ ...base, evalExamplesTotal: 2 }));
