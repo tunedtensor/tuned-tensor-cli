@@ -124,10 +124,11 @@ it("resumes a requested sequence only on success and asks again before the next 
 
 it("builds the exact argv for every direct route and rejects extra flags", async () => {
   writeFileSync(join(root, "tunedtensor.json"), "{}");
+  writeFileSync(join(root, "out", "resolved-workflow.json"), JSON.stringify({ spec: { engine: "decision" } }));
   const examples: Record<string, string[]> = {
     init: ["--output", "example.json"],
     "runs benchmark": ["out", "--batch-size", "1"],
-    "models quantize": ["out", "--output", "compact", "--check-holdout"],
+    "models quantize": ["out", "--output", "compact", "--check-holdout", "--format", "onnx-int8"],
     "models predict": ["out", "--input", "in.jsonl", "--min-confidence", "0.8"],
     "datasets redact": request.args,
     "datasets prepare": ["in.jsonl", "--spec", "tunedtensor.json", "--output", "next.json"],
@@ -203,13 +204,17 @@ it.each([
 });
 
 it("binds quantization approval to the checkpoint and the new bundle directory", async () => {
+  writeFileSync(join(root, "out", "config.json"), "{}");
   const args = ["out", "--output", "compact"];
   const command = "models quantize";
   const runner = vi.fn();
   const c = conversation(root, [{ tool, args: { command, args } }], runner);
   const { id } = await c.client.createThread();
   const { actions: [action] } = await c.client.runTurn(id, "Quantize out", vi.fn());
-  expect(action!.preview).toMatchObject({ argv: ["tt", "models", "quantize", ...args] });
+  expect(action!.preview).toMatchObject({
+    argv: ["tt", "models", "quantize", ...args, "--format", "q4_k_m"],
+    quantization: { backend: "gguf", format: "q4_k_m" },
+  });
   writeFileSync(join(root, "out", "model.safetensors"), "changed");
   await expect(c.client.approveAction(action!.id, vi.fn())).rejects.toThrow();
   expect(runner).not.toHaveBeenCalled();
@@ -217,4 +222,40 @@ it("binds quantization approval to the checkpoint and the new bundle directory",
   for (const extra of [["--output", "../escape"], ["--output", "out"], ["--output", "out/model"], ["--output", "new", "--format", "invalid"], []]) {
     await expect(prepareCommand(root, { command, args: ["out", ...extra] })).rejects.toThrow();
   }
+});
+
+it("refuses an unapproved default even when it produces a known format", async () => {
+  const { quantizeModel } = await import("../local-runtime/quantize.js");
+  const selection = vi.spyOn(quantizeModel, "resolve").mockResolvedValue({ backend: "replacement", format: "q4_k_m" });
+  try {
+    await expect(prepareCommand(root, { command: "models quantize", args: ["out", "--output", "compact"] }))
+      .rejects.toThrow(/not approved/);
+  } finally { selection.mockRestore(); }
+});
+
+it("requires a fresh approval if the resolved default changes before execution", async () => {
+  writeFileSync(join(root, "out", "config.json"), "{}");
+  const { quantizeModel } = await import("../local-runtime/quantize.js");
+  const runner = vi.fn();
+  const c = conversation(root, [{ tool, args: { command: "models quantize", args: ["out", "--output", "compact"] } }], runner);
+  const { id } = await c.client.createThread();
+  const { actions: [action] } = await c.client.runTurn(id, "Quantize out", vi.fn());
+  expect(action.arguments).toMatchObject({ quantization: { backend: "gguf", format: "q4_k_m" } });
+  const selection = vi.spyOn(quantizeModel, "resolve").mockResolvedValue({ backend: "gguf", format: "q8_0" });
+  try {
+    await expect(c.newClient().approveAction(action.id, vi.fn())).rejects.toThrow(/changed/);
+    expect(runner).not.toHaveBeenCalled();
+  } finally { selection.mockRestore(); }
+});
+
+it("runs the displayed format and returns only approved summary fields", async () => {
+  writeFileSync(join(root, "out", "config.json"), "{}");
+  const result = { backend: "gguf", format: "q4_k_m", model_bytes: 4, source_bytes: 10, reduction_percent: 60 };
+  const runner = vi.fn(async () => ({ exitCode: 0, stdout: JSON.stringify({ ...result, secret: "private" }) }));
+  const c = conversation(root, [{ tool, args: { command: "models quantize", args: ["out", "--output", "compact"] } }], runner);
+  const { id } = await c.client.createThread();
+  const { actions: [action] } = await c.client.runTurn(id, "Quantize out", vi.fn());
+  await c.newClient().approveAction(action.id, vi.fn());
+  expect(runner).toHaveBeenCalledWith(["models", "quantize", "out", "--output", "compact", "--format", "q4_k_m"], expect.anything());
+  expect((await c.store.load(id)).actions[0]?.result).toEqual({ operation: "execute_tt_command", command: "models quantize", summary: result });
 });

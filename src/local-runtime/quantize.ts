@@ -1,7 +1,8 @@
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createQuantizer, type QuantizationBackend } from "./quantization.js";
-import { decisionSupportHashes, exportDecisionBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
+import { decisionOnnx, foundationOnnx, textGguf, verifyBundle } from "./model-bundle.js";
+import { exportDecisionBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
 import { classificationMetrics } from "./decision-metrics.js";
 import { offlineExportEnvironment } from "./huggingface-cache.js";
 import {
@@ -17,7 +18,7 @@ async function decision(data: DecisionSource, bundle: string) {
   await writeFile(join(bundle, "question.json"), JSON.stringify(question, null, 2) + "\n", { mode: 0o600 });
   const rows = "rows" in data ? data.rows : [{ id: "probe", input: "Hello" }];
   const predictions = await exportDecisionBundle(checkpoint, bundle, question, { rows, batchSize: 8 });
-  const details = { source_bytes: sourceBytes, support_sha256: await decisionSupportHashes(bundle) };
+  const details = { source_bytes: sourceBytes };
   if (!("rows" in data)) return details;
   const expected = data.rows.map(row => row.output);
   const actual = predictions.map(p => p.prediction);
@@ -49,7 +50,7 @@ function isFoundation(config?: Record<string, unknown>) {
 
 const onnx: QuantizationBackend = {
   id: "onnx",
-  formats: ["onnx-int8"],
+  layouts: [decisionOnnx, foundationOnnx],
   defaultFormat: "onnx-int8",
   matches: ({ files, config }) => files.has("resolved-workflow.json") || isFoundation(config),
   inputHint: ({ files }) => files.has("resolved-workflow.json")
@@ -63,12 +64,12 @@ const onnx: QuantizationBackend = {
     if (run) {
       const data = await (opts.checkHoldout ? loadDecisionRun(directory) : loadCheckpoint(directory));
       if (opts.base || opts.tokenizer) throw new Error("Decision runs use onnx-int8 without --base or --tokenizer.");
-      return { kind: "decision", file: "model.onnx", exportAndVerify: bundle => decision(data, bundle) };
+      return { kind: "decision", exportAndVerify: bundle => decision(data, bundle) };
     }
     if (!opts.tokenizer) throw new Error("Supply the foundation model's training tokenizer with --tokenizer.");
     if (opts.base || opts.checkHoldout) throw new Error("Foundation export uses onnx-int8 and --tokenizer only.");
     const tokenizer = await realpath(opts.tokenizer);
-    return { kind: "foundation", file: "model.onnx", exportAndVerify: bundle => foundation(directory, bundle, tokenizer) };
+    return { kind: "foundation", exportAndVerify: bundle => foundation(directory, bundle, tokenizer) };
   },
 };
 
@@ -76,7 +77,7 @@ const decisionRunHint = "Use a full decision run for onnx-int8 or --check-holdou
 
 const gguf: QuantizationBackend = {
   id: "gguf",
-  formats: ["q4_k_m", "q5_k_m", "q8_0"],
+  layouts: [textGguf],
   defaultFormat: "q4_k_m",
   matches: ({ files, config }) => !files.has("resolved-workflow.json") && !isFoundation(config) &&
     (files.has("adapter_config.json") || files.has("config.json") || files.has("rl_agent_config.json")),
@@ -88,7 +89,7 @@ const gguf: QuantizationBackend = {
     const root = process.env.TT_LLAMA_CPP;
     if (!root || !isAbsolute(root)) throw new Error("Set TT_LLAMA_CPP to your absolute llama.cpp build checkout. See docs/local-runtime/quantization.md.");
     return {
-      kind: "gguf", file: "model.gguf",
+      kind: "gguf",
       async exportAndVerify(bundle) {
         const args = [directory, bundle, "--format", format];
         if (base) args.push("--base", base);
@@ -107,3 +108,6 @@ const gguf: QuantizationBackend = {
 
 export const quantizationBackends: readonly QuantizationBackend[] = [onnx, gguf];
 export const quantizeModel = createQuantizer(quantizationBackends);
+export function verifyQuantizedModel(directory: string) {
+  return verifyBundle(directory, quantizationBackends.flatMap(backend => backend.layouts));
+}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256File } from "../local-runtime/audit.js";
 import * as preparation from "../local-runtime/dataset-preparation.js";
-import { decisionBackends, decisionSupportHashes, predictDecision } from "../local-runtime/decision-inference.js";
+import { decisionBackends, predictDecision } from "../local-runtime/decision-inference.js";
 import { createDecisionPredictor, type DecisionBackend } from "../local-runtime/decision-prediction.js";
 import * as runner from "../local-runtime/decision-runner.js";
 import { localDecisionSpecFileSchema } from "../local-runtime/contracts.js";
@@ -44,11 +44,13 @@ async function onnxBundle() {
     await writeFile(join(dir, file), "{}");
   }
   await writeFile(join(dir, "question.json"), JSON.stringify(question));
+  const hashes = await Promise.all(["question.json", "rl_agent_config.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"]
+    .map(async name => [name, await sha256File(join(dir, name))]));
   const file = "model.onnx";
   await writeFile(join(dir, file), "abc");
   await writeFile(join(dir, "quantization.json"), JSON.stringify({
     kind: "decision", format: "onnx-int8", file, model_bytes: 3,
-    sha256: await sha256File(join(dir, file)), support_sha256: await decisionSupportHashes(dir),
+    sha256: await sha256File(join(dir, file)), support_sha256: Object.fromEntries(hashes),
   }));
 }
 
@@ -97,6 +99,13 @@ describe("decision backend contract", () => {
     await expect(predictDecision(source, dir, 1)).rejects.toThrow(/Ambiguous.*laya.*onnx/);
     expect(preparation.predictionRows).not.toHaveBeenCalled();
     expect(() => createDecisionPredictor([keywordBackend, keywordBackend])).toThrow(/unique/);
+  });
+
+  it("does not fall back to a native run when a bundle lost its manifest", async () => {
+    await nativeRun();
+    await writeFile(join(dir, "model.onnx"), "abc");
+    await expect(predictDecision(source, dir, 1)).rejects.toThrow(/Missing quantization.json/);
+    expect(preparation.predictionRows).not.toHaveBeenCalled();
   });
 
   it("propagates backend errors and cleans up private files even when the worker fails", async () => {

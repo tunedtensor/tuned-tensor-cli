@@ -1,6 +1,7 @@
 import { COMMAND_DEFINITIONS, COMMAND_GROUPS, type CliCommandDefinition, type CliCommandGroup } from "./cli-definitions.js";
 import { prepareDataset } from "./dataset-preparation.js";
-import { quantizeModel } from "./quantize.js";
+import { bundleManifest } from "./model-bundle.js";
+import { quantizeModel, verifyQuantizedModel } from "./quantize.js";
 import { predictDecision, profileDecision } from "./decision-inference.js";
 import { benchmarkChallenger } from "./decision-challenger.js";
 import { verifyStoredModel, verifyActivationEvidence } from "./model-verification.js";
@@ -9,7 +10,7 @@ import { pipelineForRunInput } from "../pipeline.js";
 import { resolveDownloadConfig, resolveProjectConfig } from "./project-workflow.js";
 import { readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { lstat, readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { cwd } from "node:process";
 import { fileURLToPath } from "node:url";
@@ -1174,6 +1175,18 @@ async function main(argv: string[]): Promise<void> {
       }
       return printJson(await predictDecision(textSource(argv, input), resolve(cli.positionals[0]!), batchSize(argv, 8),
         threshold, readOption(argv, "--fallback")));
+    }
+    if (subcommand === "verify") {
+      const input = resolve(cli.positionals[0]!);
+      const dir = basename(input) === bundleManifest ? dirname(input) : input;
+      const manifest = await lstat(join(dir, bundleManifest)).catch(error => {
+        if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+      });
+      if (manifest) {
+        const result = await verifyQuantizedModel(dir);
+        if (!result.ok) process.exitCode = 2;
+        return printJson(result);
+      }
     }
     const modelInputPath = subcommand === "prefetch" || subcommand === "verify-base"
       ? resolve(cli.positionals[0] ?? DEFAULT_LOCAL_SPEC_PATH)

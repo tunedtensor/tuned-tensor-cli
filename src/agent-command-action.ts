@@ -14,7 +14,10 @@ import type { AgentAction } from "./agent-client.js";
 type Field = "newDir" | "file" | "dir" | "new" | "id" | "value" | "switch";
 type Policy = { positional?: Field[]; optional?: boolean; flags?: Record<string, Field>; notice?: string };
 // New agent-visible formats require explicit review, separate from CLI registration.
-const agentQuantizationFormat = z.enum(["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"]);
+const agentQuantization = z.discriminatedUnion("backend", [
+  z.object({ backend: z.literal("onnx"), format: z.literal("onnx-int8") }),
+  z.object({ backend: z.literal("gguf"), format: z.enum(["q4_k_m", "q5_k_m", "q8_0"]) }),
+]);
 const textFlags = { "--fields": "value", "--pii-model": "dir", "--patterns-only": "switch" } as const;
 const spec = { positional: ["file" as const], optional: true };
 const id = { positional: ["id" as const] };
@@ -62,6 +65,7 @@ export const commandRequestSchema = z.object({
   command: token, args: z.array(token).max(48).default([]), save_as: token.optional(),
 }).strict();
 const savedSchema = z.object({
+  quantization: agentQuantization.optional(),
   request: commandRequestSchema, workspace: z.string(), inputs: z.record(z.string(), z.string()), seal: z.string(),
 }).strict();
 
@@ -159,12 +163,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   const required = (flag: string) => { if (!values.has(flag)) throw new Error("Missing " + flag); };
   if (command === "datasets prepare" || command === "datasets redact") required("--output");
   if (command === "datasets prepare") required("--spec");
-  if (command === "models quantize") {
-    required("--output");
-    if (!agentQuantizationFormat.optional().safeParse(values.get("--format")?.toLowerCase()).success) {
-      throw new Error("Unsupported quantization format.");
-    }
-  }
+  if (command === "models quantize") required("--output");
   if (command === "models predict") required("--input");
   if (command === "agent configure") { required("--provider"); required("--model"); }
   if (values.has("--patterns-only") && values.has("--pii-model")) throw new Error("Choose one masking method.");
@@ -205,6 +204,7 @@ export async function prepareCommand(root: string, raw: unknown) {
     if (!save_as.endsWith(".json")) throw new Error("Choose a new .json file for save_as.");
     await check(save_as, "new");
   }
+  let quantization: z.infer<typeof agentQuantization> | undefined;
   if (command === "models quantize") {
     for (const source of [positional[0], values.get("--base")]) {
       if (!source) continue;
@@ -213,16 +213,26 @@ export async function prepareCommand(root: string, raw: unknown) {
         throw new Error("Choose bundle and report paths outside the source directories.");
       }
     }
+    const { quantizeModel } = await import("./local-runtime/quantize.js");
+    const selection = await quantizeModel.resolve(resolve(cwd, positional[0]!), values.get("--format"));
+    const allowed = agentQuantization.safeParse(selection);
+    if (!allowed.success) throw new Error("Quantization backend or format is not approved for agent use.");
+    quantization = allowed.data;
   }
   const effect = values.has("--port")
     ? "Sends holdout text to the operator of the loopback model server on port " + values.get("--port") + "."
     : policy.notice ?? entry.description;
+  const exporter = quantization ? `Export with ${quantization.backend} (${quantization.format}). ` : "";
   const notice = resume
-    ? effect + " After success the agent will resume the request. Each new command needs separate approval."
+    ? exporter + effect + " After success the agent will resume the request. Each new command needs separate approval."
     : effect;
-  const seal = createHash("sha256").update(JSON.stringify([request, workspace, inputs, notice])).digest("hex");
-  const data = { request, workspace, inputs: { ...inputs }, seal };
-  return { cwd, data, preview: { argv: ["tt", ...command.split(" "), ...args], save_as: save_as ?? null, notice, seal,
+  const selection = quantization ? { quantization } : {};
+  const sealed = [request, workspace, inputs, notice, ...(quantization ? [quantization] : [])];
+  const seal = createHash("sha256").update(JSON.stringify(sealed)).digest("hex");
+  const data = { request, workspace, inputs: { ...inputs }, seal, ...selection };
+  const argv = ["tt", ...command.split(" "), ...args];
+  if (quantization && !values.has("--format")) argv.push("--format", quantization.format);
+  return { cwd, data, preview: { argv, ...selection, save_as: save_as ?? null, notice, seal,
     continue_after_approval: resume } };
 }
 
@@ -237,11 +247,14 @@ export async function validateCommand(root: string, action: AgentAction) {
 }
 
 export async function executeCommand(prepared: Awaited<ReturnType<typeof validateCommand>>, runner: LocalPipelineCommandRunner, signal?: AbortSignal) {
-  const { cwd, data: { request: { command, args, save_as } } } = prepared;
+  const { cwd, data: { request: { command, save_as }, quantization } } = prepared;
   if (signal?.aborted) throw new Error("Command cancelled.");
-  const result = await runner([...command.split(" "), ...args], { cwd, signal, captureJson: command !== "shell" });
+  const result = await runner(prepared.preview.argv.slice(1), { cwd, signal, captureJson: command !== "shell" });
   if (result.exitCode !== 0 || result.signal) throw new Error("TT command exited unsuccessfully. Inspect local diagnostics.");
   const output = command === "shell" ? null : JSON.parse(result.stdout ?? "");
+  if (quantization && (output?.backend !== quantization.backend || output?.format !== quantization.format)) {
+    throw new Error("Quantization result differs from the approved backend or format.");
+  }
   if (save_as) {
     if (await inspectPath(cwd, save_as, "new") !== prepared.data.inputs[save_as]) {
       throw new Error("The destination directory changed. Output was not saved.");
@@ -265,7 +278,7 @@ const benchmarkMetrics = z.object({
 function commandSummary(command: string, output: unknown) {
   if (command === "models quantize") {
     const scores = z.object({ accuracy: number, macro_f1: number });
-    return z.object({ format: agentQuantizationFormat, source_bytes: number,
+    return z.object({ backend: z.string(), format: z.string(), source_bytes: number,
       model_bytes: number, reduction_percent: number,
       holdout: z.object({ count: number, changed: number, original: scores, quantized: scores }).optional(),
     }).parse(output);
