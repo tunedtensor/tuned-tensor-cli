@@ -159,7 +159,7 @@ commands such as `runs list`, `doctor`, and `models list` still execute directly
 Prefix a command with `:` when you want to make that intent explicit.
 
 The agent can describe the built-in adapter and foundation pipeline stages,
-including optional foundation RL. When asked to train or dry-run, it derives or
+including optional foundation RL and [local adapter RL](local-runtime/adapter-rl.md). When asked to train or dry-run, it derives or
 validates the pipeline, shows the exact plan, and prepares a deterministic
 dry-run. `/approve` starts that preview outside the model, and Ctrl-C stops the
 child process group. Dry-run approval never starts real training. After a dry-run

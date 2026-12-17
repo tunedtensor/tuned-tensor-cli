@@ -1,3 +1,4 @@
+import { trainingBackends } from "../local-runtime/training-backends.js";
 import { symlink, canCreateFileSymlinks } from "./platform-fixtures.js";
 import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -383,6 +384,34 @@ describe("foundation pipeline runner", () => {
     await writeFile(path, "old");
     await writeFile(join(data, "notes.md"), "ignored");
     await runFoundationPipeline({ ...input, resume: true, spawnStep: async () => { throw Error("unexpected launch"); } });
+  });
+
+  it("resumes only with the same fine-tuner and checks its model before evaluation", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-foundation-backend-"));
+    dirs.push(dir);
+    const plan = createExecutionPlan(pipelineFromFoundationHyperparameters(spec.name, spec.foundation));
+    const input = { spec, plan, specPath: join(dir, "spec.json"), outputDir: join(dir, "run"), spawnStep: mockSpawn };
+    let calls = 0;
+    const finetune: typeof trainingBackends.finetune = {
+      id: "other-sft", fingerprint: async () => "a".repeat(64),
+      async train({ modelDir, configPath, metricsPath }) {
+        calls++;
+        const config = JSON.parse(await readFile(configPath, "utf8"));
+        expect(config.output_dir).toBe(modelDir);
+        await writeFile(join(modelDir, "model.safetensors"), "new model");
+        await writeFile(join(modelDir, "config.json"), await readFile(join(config.model_dir, "config.json")));
+        await writeFile(metricsPath, '{"ok":true}');
+      },
+    };
+    const trainers = { ...trainingBackends, finetune };
+    const result = await runFoundationPipeline({ ...input, trainers });
+    expect(result.steps.find(step => step.uses === "finetune")?.trainer?.id).toBe(finetune.id);
+    await runFoundationPipeline({ ...input, trainers, resume: true });
+    expect(calls).toBe(1);
+    const other = { ...trainers, finetune: { ...finetune, id: "different" } };
+    await expect(runFoundationPipeline({ ...input, trainers: other, resume: true })).rejects.toThrow(/finetune worker changed/);
+    await expect(runFoundationPipeline({ ...input, resume: true })).rejects.toThrow(/finetune worker changed/);
+    expect(calls).toBe(1);
   });
 
   it("requires matching worker fingerprints even after an interrupted launch", async () => {

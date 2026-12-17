@@ -1,12 +1,14 @@
+import { resolveTrainer, type AdapterJob, type ResolvedTrainer } from "./training-backends.js";
+import { sha256Path } from "./audit.js";
+import { assertUsableModelArtifact, resolveTrainingModel } from "./model-registry.js";
 import { runGpuProcess, gpuBaseModelPath } from "./gpu-executor.js";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { FineTuneRunRequest, LocalRunnerConfig, TrainingReport } from "./contracts.js";
 import type { RunArtifacts } from "./artifacts.js";
 import { copyDatasetToTrainingChannel, fileUri, writeJson } from "./artifacts.js";
-import { resolveTrainingModel } from "./model-registry.js";
 import {
-  buildBundledPythonCommand,
+  ProcessCancelledError,
   runLoggedProcess,
   withBundledPythonEnvironment,
 } from "./process-runner.js";
@@ -142,43 +144,128 @@ export function createTrainingProgressForwarder(reporter?: LocalRunReporter): (l
   };
 }
 
-export async function launchProcessTraining(args: {
+interface AdapterStage {
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterRl">;
   request: FineTuneRunRequest;
   artifacts: RunArtifacts;
   config: LocalRunnerConfig;
   baseModelRevision?: string;
   reporter?: LocalRunReporter;
   shouldCancel?: () => boolean | Promise<boolean>;
+}
+
+/** Keep the supervised checkpoint separate. Only the final phase is registered. */
+export async function launchProcessTraining(args: AdapterStage & {
+  reinforcement?: ResolvedTrainer<"adapterRl">;
 }): Promise<TrainingReport> {
+  const { reinforcement, artifacts } = args;
+  const rl = args.request.hyperparameters.rl;
+  if (!rl || args.config.dryRun) return runPhase(args);
+  if (!reinforcement || args.config.gpu) throw new Error("Adapter RL requires a local RL trainer.");
+
+  const dir = join(artifacts.trainingDir, "sft");
+  const modelDir = join(dir, "model");
+  const outputDir = join(dir, "output");
+  await mkdir(modelDir, { recursive: true });
+  await mkdir(outputDir, { recursive: true });
+  const first = await runPhase({ ...args, artifacts: {
+    ...artifacts, trainingModelDir: modelDir, trainingOutputDir: outputDir,
+    trainingConfigDir: join(dir, "config"), trainingLog: join(dir, "training.log"),
+  } });
+  if (!first.model_artifact_uri) throw new Error("Missing supervised adapter.");
+  const { path, uri } = await assertUsableModelArtifact(first.model_artifact_uri);
+  const supervised = { ...first, model_artifact_uri: uri, sha256: await sha256Path(path) };
+  await args.reporter?.onEvent?.({ stage: "training", status: "running",
+    message: `Reinforcing the supervised adapter with ${rl.algorithm} and ${rl.reward} for ${rl.steps} steps.` });
+  if (await args.shouldCancel?.()) throw new ProcessCancelledError("Cancelled before reinforcement.");
+  const final = await runPhase({ ...args, trainer: reinforcement }, {
+    rl_adapter: path, rl_algorithm: rl.algorithm, rl_reward: rl.reward,
+    rl_steps: String(rl.steps), rl_max_new_tokens: String(rl.max_new_tokens), rl_learning_rate: String(rl.learning_rate),
+  });
+  const metrics = final.metrics;
+  if (!metrics || metrics.algorithm !== rl.algorithm || metrics.reward !== rl.reward || metrics.steps !== rl.steps
+    || typeof metrics.mean_reward !== "number" || !(metrics.mean_reward >= 0 && metrics.mean_reward <= 1)) {
+    throw new Error("RL metrics do not match the requested algorithm, reward and training steps.");
+  }
+  if (await sha256Path(path) !== supervised.sha256) throw new Error("RL changed the supervised checkpoint.");
+  return { ...final, supervised };
+}
+
+async function runPhase(args: AdapterStage, settings: Record<string, string> = {}): Promise<TrainingReport> {
   const { request, artifacts, config } = args;
+  const trainer = args.trainer ?? await resolveTrainer("adapter", undefined, !!config.gpu);
   const jobName = `tt-local-${request.run_id}`;
   await mkdir(artifacts.trainingDir, { recursive: true });
-  await copyDatasetToTrainingChannel(artifacts);
-  const hyperparameters = buildTrainingHyperparameters(request, {
-    baseModelRevision: args.baseModelRevision,
-  });
+  const trainPath = await copyDatasetToTrainingChannel(artifacts);
+  const hyperparameters = { ...buildTrainingHyperparameters(request, { baseModelRevision: args.baseModelRevision }), ...settings };
   await writeJson(join(artifacts.trainingConfigDir, "hyperparameters.json"), hyperparameters);
 
-  const entrypoint = buildBundledPythonCommand("train.py");
-
+  const report = {
+    trainer: trainer.identity,
+    training_job_name: jobName,
+    model_artifact_uri: fileUri(artifacts.trainingModelDir),
+    base_model_artifact_uri: config.paths.baseModel ? fileUri(config.paths.baseModel) : undefined,
+    log_uri: fileUri(artifacts.trainingLog),
+    exit_code: 0,
+  };
   if (config.dryRun) {
-    await writeFile(
-      artifacts.trainingLog,
-      "Dry run enabled. Training process was not launched.\n",
-      "utf8",
-    );
-    return {
-      provider: "local-uv",
-      training_job_name: jobName,
-      model_artifact_uri: fileUri(artifacts.trainingModelDir),
-      base_model_artifact_uri: config.paths.baseModel ? fileUri(config.paths.baseModel) : undefined,
-      metrics: { dry_run: true },
-      exit_code: 0,
-      log_uri: fileUri(artifacts.trainingLog),
-      command: entrypoint.displayCommand,
-    };
+    await writeFile(artifacts.trainingLog, "Dry run enabled. Training process was not launched.\n", "utf8");
+    return { ...report, provider: "local-uv", metrics: { dry_run: true }, command: trainer.displayCommand };
   }
 
+  if (config.paths.modelCache) await mkdir(resolve(config.paths.modelCache), { recursive: true });
+  if (config.paths.baseModel) {
+    await verifyLocalBaseModel(
+      resolve(config.paths.baseModel),
+      request.spec_snapshot.base_model,
+      config.paths.modelCache,
+    );
+  }
+
+  let command: string[] | undefined;
+  await trainer.train({
+    trainPath, hyperparameters, logPath: artifacts.trainingLog, modelDir: artifacts.trainingModelDir, outputDir: artifacts.trainingOutputDir,
+    baseModelPath: config.paths.baseModel, shouldCancel: args.shouldCancel,
+    async runPython(entrypoint) {
+      command = entrypoint.displayCommand;
+      await runAdapterProcess(args, entrypoint);
+    },
+  });
+  if (config.gpu && !command) throw new Error("AWS adapter training must use the GPU executor.");
+  if (!command && !await pathExists(artifacts.trainingLog)) {
+    await writeFile(artifacts.trainingLog, `Local trainer ${trainer.identity.id} completed.\n`, "utf8");
+  }
+  const metricsPath = join(artifacts.trainingModelDir, "training-metrics.json");
+  if (!(await lstat(metricsPath)).isFile()) throw new Error("Expected a regular training-metrics.json file.");
+  const metrics = JSON.parse(await readFile(metricsPath, "utf8"));
+  if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)
+    || !Object.keys(metrics).length || "dry_run" in metrics || ("ok" in metrics && metrics.ok !== true)) {
+    throw new Error("Invalid training-metrics.json from adapter trainer.");
+  }
+  const modelTarPath = join(artifacts.trainingOutputDir, "model.tar.gz");
+  const modelUri = await pathExists(modelTarPath)
+    ? fileUri(modelTarPath)
+    : fileUri(artifacts.trainingModelDir);
+  await args.reporter?.onEvent?.({
+    stage: "training",
+    status: "running",
+    message: "Training process completed.",
+    details: {
+      exit_code: 0,
+      model_artifact_uri: modelUri,
+      log_path: artifacts.trainingLog,
+      metrics,
+    },
+  });
+
+  return {
+    ...report, provider: config.gpu ? "aws-ssh" : command ? "local-uv" : "local",
+    model_artifact_uri: modelUri, metrics, command,
+  };
+}
+
+async function runAdapterProcess(args: AdapterStage, entrypoint: Parameters<AdapterJob["runPython"]>[0]) {
+  const { request, artifacts, config } = args;
   const command = entrypoint.displayCommand;
   const inheritedEnv = minimalMachineLearningEnvironment(process.env);
   const childEnv: NodeJS.ProcessEnv = withBundledPythonEnvironment(
@@ -200,15 +287,6 @@ export async function launchProcessTraining(args: {
     ? gpuBaseModelPath(config, request.spec_snapshot.base_model, args.baseModelRevision)
     : undefined;
   if (remoteBaseModel) childEnv.SM_CHANNEL_BASE_MODEL = remoteBaseModel;
-
-  if (config.paths.modelCache) await mkdir(resolve(config.paths.modelCache), { recursive: true });
-  if (config.paths.baseModel) {
-    await verifyLocalBaseModel(
-      resolve(config.paths.baseModel),
-      request.spec_snapshot.base_model,
-      config.paths.modelCache,
-    );
-  }
 
   await args.reporter?.onEvent?.({
     stage: "training",
@@ -244,39 +322,7 @@ export async function launchProcessTraining(args: {
     shouldCancel: args.shouldCancel,
   });
 
-  const metricsPath = join(artifacts.trainingModelDir, "training-metrics.json");
-  const metrics = await pathExists(metricsPath)
-    ? JSON.parse(await readFile(metricsPath, "utf8")) as Record<string, unknown>
-    : null;
-
   if (exitCode !== 0) {
     throw new Error(`Training process exited with code ${exitCode}. See ${artifacts.trainingLog}.`);
   }
-
-  const modelTarPath = join(artifacts.trainingOutputDir, "model.tar.gz");
-  const modelUri = await pathExists(modelTarPath)
-    ? fileUri(modelTarPath)
-    : fileUri(artifacts.trainingModelDir);
-  await args.reporter?.onEvent?.({
-    stage: "training",
-    status: "running",
-    message: "Training process completed.",
-    details: {
-      exit_code: exitCode,
-      model_artifact_uri: modelUri,
-      log_path: artifacts.trainingLog,
-      metrics,
-    },
-  });
-
-  return {
-    provider: config.gpu ? "aws-ssh" : "local-uv",
-    training_job_name: jobName,
-    model_artifact_uri: modelUri,
-    base_model_artifact_uri: config.paths.baseModel ? fileUri(config.paths.baseModel) : undefined,
-    metrics,
-    exit_code: exitCode,
-    log_uri: fileUri(artifacts.trainingLog),
-    command,
-  };
 }

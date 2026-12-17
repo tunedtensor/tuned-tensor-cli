@@ -1,11 +1,13 @@
 # Use your AWS GPU with the local pipeline
 
 TT runs one pipeline on your laptop. Add `runtime.gpu` to `tunedtensor.json` to send
-adapter training and CUDA evaluation, or foundation pretraining, fine-tuning,
+supervised adapter training and CUDA evaluation, or foundation pretraining, fine-tuning,
 RL and evaluation, to an existing EC2 instance in your account. Foundation
 tokenization, dataset preparation, adapter scoring/comparisons, run history,
 and artifact validation stay local. Results return to the usual local
 directories. The laptop does not need an NVIDIA GPU.
+
+[Adapter RL](adapter-rl.md) requires local CUDA. Omit `hyperparameters.rl` for AWS adapter runs.
 
 ## 1. Install TT and create a project
 

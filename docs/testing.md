@@ -119,6 +119,60 @@ Discovery alone grants no execution permission. Run
 `npx vitest run src/__tests__/agent-command-action.test.ts` to exercise
 policy coverage, stale approvals, rejection, replay and continuation.
 
+## Adding a training backend
+
+TT selects a trusted implementation per training task at build time.
+[TrainingBackend](../src/local-runtime/training-backends.ts) defines the shared
+contract. A project can supply data and settings. It cannot load trainer code.
+Existing CLI commands and specs keep their defaults.
+
+| Slot | Bundled implementation | Required output |
+| --- | --- | --- |
+| `adapter` | Transformers and PEFT | PEFT weights and config in the model directory or archive, plus `training-metrics.json` in the model directory |
+| `adapterRl` | [PEFT reinforcement learning](local-runtime/adapter-rl.md) | A new PEFT adapter and metrics with the requested algorithm, reward, step count and a mean reward in [0, 1]. Keep the supervised checkpoint unchanged. |
+| `decision` | Laya | `model.safetensors`, `rl_agent_config.json` and successful step metrics |
+| `pretrain`, `finetune`, `rl` | Foundation workers | `model.safetensors`, compatible `config.json` and successful step metrics |
+
+1. Implement the matching `TrainingBackends` slot with a stable ID, an
+   asynchronous SHA-256 fingerprint and a `train(job)` method. Cover the
+   implementation, protocol and dependencies in the fingerprint. Changing
+   a trainer invalidates its cached adapter and candidate scores. Foundation
+   resume requires matching workers for all steps used by the plan.
+2. Read only the provided training inputs. Write to the supplied paths and
+   throw on failure. Adapter metrics must be a nonempty JSON object. TT
+   reserves `dry_run` for the runner. Decision and foundation metrics require
+   `ok: true`. Keep the output compatible with the existing evaluator.
+3. Use the job's Python launcher for the bundled environment, process logging
+   and placement. An in-process adapter can poll `shouldCancel`. Leave
+   `supportsAws` unset for local implementations. TT owns the split,
+   evaluation, verification, registration and activation policy.
+
+The adapter workflow tests replace `adapterRl` independently, reject mismatched
+metrics, detect changes to the supervised checkpoint and block activation when
+RL loses a supervised gain. Run `npm run test:adapter` for reward, policy
+gradient and completion masking tests. For a CUDA check, compare both sets of
+adapter tensors, inspect the three scores on identical held-out prompts, and
+run `tt models verify` and `tt runs audit` on the results.
+
+The [SGD registration](../src/__tests__/sgd-trainer.ts) and its
+[manual optimizer loop](../training/adapter/tests/sgd_fixture.py) are test
+fixtures. The [workflow tests](../src/__tests__/workflows/runtime.test.ts)
+inject `{ ...trainingBackends, adapter: sgdTrainer }` and simulate expensive
+model processes. They also exercise a trainer that writes outputs directly.
+
+```sh
+npx vitest run src/__tests__/{training-backends,decision-runner,foundation-runner,workflows/runtime}.test.ts
+```
+
+For a real local CUDA check in a disposable checkout, import `sgdTrainer`
+from `../__tests__/sgd-trainer.js` in `training-backends.ts` and set
+`trainingBackends` to `{ ...bundled, adapter: sgdTrainer }`. Run `npm run build`
+and use `node dist/index.js pipeline run --spec <spec> --json` with a pinned
+local Qwen adapter fixture. Check the trainer ID, SGD metrics, held-out
+evaluation, `models verify` and `runs audit`. The shipped CLI excludes the
+fixture. This checks integration only. Use the separate release procedure
+below for quality and serving acceptance.
+
 ## Adding a decision prediction backend
 
 A backend is reviewed TypeScript registered when the CLI is built. Project

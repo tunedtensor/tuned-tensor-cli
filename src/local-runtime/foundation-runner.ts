@@ -1,3 +1,4 @@
+import { resolveTrainer, type TrainingBackends, type FoundationStage, type ResolvedTrainer, type TrainerIdentity } from "./training-backends.js";
 import { runGpuProcess, type AwsGpuConfig, type GpuFile } from "./gpu-executor.js";
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
@@ -27,6 +28,7 @@ export interface FoundationStepResult {
   id: string;
   uses: string;
   metrics: Record<string, unknown>;
+  trainer?: TrainerIdentity;
   artifacts: Record<string, FoundationStepArtifact>;
 }
 
@@ -101,17 +103,24 @@ async function corpusFingerprint(root: string): Promise<string> {
   return digest.digest("hex");
 }
 
-async function foundationInputs(spec: LocalFoundationSpecFile, plan: ExecutionPlan) {
+async function foundationInputs(spec: LocalFoundationSpecFile, plan: ExecutionPlan, registry: TrainingBackends | undefined, aws: boolean) {
+  const trainers = new Map<string, ResolvedTrainer<FoundationStage>>();
   const used = new Set(plan.steps.map(step => step.uses));
   const workers = await Promise.all(FOUNDATION_OPERATIONS.filter(op => used.has(op))
-    .map(async op => [op, await workerFingerprint(`foundation/${op}`)] as const));
+    .map(async op => {
+      if (op === "tokenize" || op === "evaluate") return [op, await workerFingerprint(`foundation/${op}`)] as const;
+      const trainer = await resolveTrainer(op, registry, aws);
+      trainers.set(op, trainer);
+      return [op, trainer.identity.sha256] as const;
+    }));
   const { corpus_path, validation_path } = spec.foundation;
   const usesValidation = plan.steps.some(step => step.uses === "evaluate" && (step.with.evaluator ?? "bpb") === "bpb");
-  return {
+  const inputs = {
     workers: Object.fromEntries(workers),
     corpus: corpus_path && (used.has("tokenize") || used.has("pretrain")) ? await corpusFingerprint(corpus_path) : null,
     validation: validation_path && usesValidation ? await corpusFingerprint(validation_path) : null,
   };
+  return { inputs, trainers };
 }
 
 async function makePrivateTree(path: string): Promise<void> {
@@ -245,6 +254,7 @@ export async function runFoundationPipeline(args: {
   outputDir?: string;
   resume?: boolean;
   spawnStep?: FoundationStepSpawn;
+  trainers?: TrainingBackends;
   gpu?: AwsGpuConfig;
 }): Promise<FoundationPipelineResult> {
   assertFoundationPlanSupported(args.spec, args.plan);
@@ -274,7 +284,7 @@ export async function runFoundationPipeline(args: {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  const inputs = await foundationInputs(args.spec, args.plan);
+  const { inputs, trainers } = await foundationInputs(args.spec, args.plan, args.trainers, !!args.gpu);
   if (!outputExists) await mkdir(outputDir, { recursive: true, mode: 0o700 });
   await makePrivateTree(outputDir);
   const workflowPath = join(outputDir, "resolved-workflow.json");
@@ -336,11 +346,9 @@ export async function runFoundationPipeline(args: {
     const metricsPath = join(output, "metrics.json");
     const completionPath = join(stepDir, "completion.json");
     const fields = stepConfig(step);
-    let entrypoint: FoundationPythonEntrypoint;
     let config: Record<string, unknown>;
 
     if (step.uses === "tokenize") {
-      entrypoint = "train_tokenizer.py";
       config = {
         output_dir: output,
         vocab_size: fields.vocabSize ?? hp.vocab_size,
@@ -352,7 +360,6 @@ export async function runFoundationPipeline(args: {
       };
     } else if (step.uses === "pretrain") {
       tokenizerDir = resolveFrom(fields.tokenizer, "tokenizer", tokenizerDir);
-      entrypoint = "pretrain.py";
       config = {
         tokenizer_dir: tokenizerDir,
         output_dir: output,
@@ -384,7 +391,6 @@ export async function runFoundationPipeline(args: {
       };
     } else if (step.uses === "finetune") {
       modelDir = resolveFrom(fields.model, "model", modelDir);
-      entrypoint = "finetune.py";
       config = {
         model_dir: modelDir,
         tokenizer_dir: tokenizerDir,
@@ -397,7 +403,6 @@ export async function runFoundationPipeline(args: {
       };
     } else if (step.uses === "rl") {
       modelDir = resolveFrom(fields.model, "model", modelDir);
-      entrypoint = "rl.py";
       config = {
         model_dir: modelDir,
         tokenizer_dir: tokenizerDir,
@@ -408,7 +413,6 @@ export async function runFoundationPipeline(args: {
       };
     } else if (step.uses === "evaluate") {
       modelDir = resolveFrom(fields.model, "model", modelDir);
-      entrypoint = "evaluate.py";
       config = {
         evaluator: fields.evaluator ?? "bpb",
         model_dir: modelDir,
@@ -428,6 +432,7 @@ export async function runFoundationPipeline(args: {
       throw new Error(`Step ${step.id} needs a tokenizer from an earlier tokenize step.`);
     }
 
+    const trainer = trainers.get(step.uses);
     let completedStep = false;
     if (args.resume) {
       try {
@@ -451,7 +456,12 @@ export async function runFoundationPipeline(args: {
     }
     if (!completedStep) {
       await writePrivateTextAtomic(configPath, `${JSON.stringify(config, null, 2)}\n`);
-      await spawnStep({ entrypoint, configPath, logPath, stepId: step.id, ...(args.gpu ? { gpu: args.gpu } : {}) });
+      const runPython = (entrypoint: FoundationPythonEntrypoint) =>
+        spawnStep({ entrypoint, configPath, logPath, stepId: step.id, ...(args.gpu ? { gpu: args.gpu } : {}) });
+      if (step.uses === "tokenize") await runPython("train_tokenizer.py");
+      else if (step.uses === "evaluate") await runPython("evaluate.py");
+      else if (trainer) await trainer.train({ configPath, modelDir: output, metricsPath, runPython });
+      else throw new Error(`Missing trainer for ${step.uses}.`);
       upstreamExecuted = true;
     }
     await makePrivateTree(stepDir);
@@ -520,7 +530,7 @@ export async function runFoundationPipeline(args: {
       await writePrivateTextAtomic(completionPath, `${JSON.stringify(completion, null, 2)}\n`);
     }
     produced.set(step.id, record);
-    steps.push({ id: step.id, uses: step.uses, metrics, artifacts });
+    steps.push({ id: step.id, uses: step.uses, metrics, artifacts, ...(trainer && { trainer: trainer.identity }) });
   }
 
   const report = {

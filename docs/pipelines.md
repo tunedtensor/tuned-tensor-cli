@@ -10,6 +10,8 @@ Three local engines share that document version:
 - **Adapter** (default): LoRA SFT on a certified Hugging Face checkpoint.
   Runs through `tt pipeline run`. Uses `train` / `evaluate` / `compare` with
   `evaluate.with.evaluator: "behavior"`.
+  On local CUDA, [optional adapter RL](local-runtime/adapter-rl.md) runs inside
+  `train` after supervised training.
   Certified models (`Qwen/Qwen3.5-2B`, Nemotron 3.5 Lightning, Muse Glimmer)
   have a reviewed revision, architecture, and memory profile. Any other
   Hugging Face text model can be trained as **uncertified** by pinning its

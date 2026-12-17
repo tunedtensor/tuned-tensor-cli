@@ -54,7 +54,18 @@ export function evaluateTaskQuality(
   return { passed: failures.length === 0, failures };
 }
 
+/** Always check the original base. RL must also preserve the supervised score. */
+export function adapterQuality(
+  baseline: EvalReport, candidate: EvalReport, policy?: TaskQualityPolicy, supervised?: EvalReport,
+) {
+  const gate = evaluateTaskQuality(baseline, candidate, policy);
+  if (!supervised) return gate;
+  const check = evaluateTaskQuality(supervised, candidate);
+  const failures = [...gate.failures, ...check.failures.map(reason => "RL compared with supervised training: " + reason)];
+  return { passed: failures.length === 0, failures };
+}
+
 /** Recompute, rather than trusting a persisted passed flag. */
 export function taskQualityForReport(report: RunReport) {
-  return evaluateTaskQuality(report.baseline, report.candidate, report.task_quality?.policy);
+  return adapterQuality(report.baseline, report.candidate, report.task_quality?.policy, report.reinforcement?.supervised);
 }

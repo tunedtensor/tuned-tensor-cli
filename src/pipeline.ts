@@ -1,4 +1,4 @@
-import type { LocalFoundationSpecFile } from "./local-runtime/contracts.js";
+import type { AdapterRl, LocalFoundationSpecFile } from "./local-runtime/contracts.js";
 import {
   canonicalJson,
   canonicalFoundationPipeline,
@@ -64,6 +64,7 @@ export interface ResolvedTransfer {
 export type ResolvedPipelineStep = PipelineStep & { transfers: ResolvedTransfer[] };
 
 export interface ExecutionPlan {
+  adapter_rl?: AdapterRl;
   version: 1;
   name?: string;
   steps: ResolvedPipelineStep[];
@@ -281,6 +282,9 @@ export function createRunPlan(
   selection?: { only?: string[]; skip?: string[] },
 ): ExecutionPlan {
   const plan = createExecutionPlan(pipeline, selection);
+  if (input && "request" in input && input.request.hyperparameters.rl && plan.steps.some(step => step.uses === "train")) {
+    plan.adapter_rl = input.request.hyperparameters.rl;
+  }
   if (input?.kind === "foundation-spec") assertFoundationPlanSupported(input.spec, plan);
   if (input?.kind === "decision-spec") assertDecisionPlanSupported(plan);
   return plan;

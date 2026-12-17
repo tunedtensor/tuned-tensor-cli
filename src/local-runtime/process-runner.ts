@@ -19,6 +19,7 @@ const bundledRuntimeHash = (() => {
 })();
 export const BUNDLED_PYTHON_ENVIRONMENT = pythonEnvironmentPath("uv", bundledRuntimeHash);
 type BundledPythonEntrypoint =
+  | "rl.py"
   | "train.py"
   | "evaluate.py"
   | "prefetch.py"

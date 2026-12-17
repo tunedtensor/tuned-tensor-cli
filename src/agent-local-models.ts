@@ -60,6 +60,12 @@ export async function inspectProjectReport(workspaceRoot: string, runId: string,
     eval_split: r.eval_split ?? null, inference_provider: r.inference_provider ?? null, scoring: r.scoring_mode ?? r.scoring_method });
   return { run_id: run.id, model_id: run.model_id ?? `local-${run.id}`, base_model: report.base_model,
     baseline: compact(report.baseline), candidate: compact(report.candidate),
+    ...(report.reinforcement && { reinforcement: {
+      supervised: compact(report.reinforcement.supervised),
+      supervised_to_rl_delta: report.reinforcement.supervised_to_rl.avg_score_delta,
+      mean_training_reward: report.training.metrics?.mean_reward,
+      settings: report.reinforcement.settings,
+    } }),
     score_delta: report.candidate.avg_score - report.baseline.avg_score,
     task_quality: { configured: Boolean(report.task_quality), policy: report.task_quality?.policy, ...task },
     general_regression: report.general_regression ? { passed: report.general_regression.passed, failures: report.general_regression.failures } : null,

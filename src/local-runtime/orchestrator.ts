@@ -1,7 +1,8 @@
+import { resolveTrainer, type ResolvedTrainer, type TrainingBackends } from "./training-backends.js";
 import { workerFingerprint } from "./worker-fingerprint.js";
-import { evaluateTaskQuality } from "./task-quality.js";
+import { adapterQuality } from "./task-quality.js";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { sha256File } from "./audit.js";
+import { sha256File, sha256Path } from "./audit.js";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { homedir } from "node:os";
@@ -24,6 +25,7 @@ import {
 } from "./artifacts.js";
 import {
   evalReportSchema,
+  adapterRlError,
   fineTuneRunRequestSchema,
   localRunnerConfigSchema,
   runProvenanceSchema,
@@ -222,7 +224,12 @@ interface StageMetadata {
   prepared_at: string;
 }
 
-interface PreparedRun {
+interface AdapterTrainers {
+  trainer?: ResolvedTrainer<"adapter">;
+  reinforcement?: ResolvedTrainer<"adapterRl">;
+}
+
+interface PreparedRun extends AdapterTrainers {
   request: FineTuneRunRequest;
   artifacts: RunArtifacts;
   metadata: StageMetadata;
@@ -367,11 +374,16 @@ async function validateDatasetInputs(
   request: FineTuneRunRequest,
   config: LocalRunnerConfig,
 ): Promise<ValidatedDataset> {
+  const checkTargets = (rows: BehaviorSpecExample[]) => {
+    const error = adapterRlError(request.hyperparameters, !!config.gpu, rows);
+    if (error) throw new Error(error);
+  };
   const inputIdentity = datasetInputIdentity;
   const evalSampleSeed = config.evaluation.sampleSeed
     ?? deriveSampleSeed(request.behavior_spec_id);
   if (!request.dataset_prebuilt) {
     const inlineExamples = examplesFromSpec(request.spec_snapshot);
+    checkTargets(inlineExamples);
     const seenInputs = new Map<string, number>();
     for (const [index, example] of inlineExamples.entries()) {
       const identity = inputIdentity(example.input);
@@ -428,6 +440,8 @@ async function validateDatasetInputs(
   if (!training || !evaluationData) {
     throw new Error("Unable to load the configured prebuilt training and evaluation datasets.");
   }
+  checkTargets(training.examples);
+  checkTargets(evaluationData.examples);
   const trainingInputs = new Set(
     training.examples.map((example) => inputIdentity(example.input)),
   );
@@ -707,6 +721,7 @@ async function cleanupStageArtifacts(
   }
   if (stage === "candidate") {
     await Promise.all([
+      removePrefixedArtifacts(supervisedEvalPath(artifacts)),
       removePrefixedArtifacts(artifacts.candidateEvalJson),
       removePrefixedArtifacts(artifacts.generalCandidateEvalJson),
       removeReport(),
@@ -875,10 +890,12 @@ async function stageFingerprint(args: {
     dry_run: args.config.dryRun,
   };
   if (args.stage === "train") {
+    if (!args.prepared.trainer) throw new Error("Missing adapter trainer.");
     return hashJson({
       ...common,
       paths: args.config.paths,
-      worker_sha256: await workerFingerprint("adapter/train"),
+      worker_sha256: args.prepared.trainer.identity.sha256,
+      ...(args.prepared.reinforcement && { reinforcement: args.prepared.reinforcement.identity }),
     });
   }
   const evaluation = {
@@ -939,11 +956,21 @@ async function canReuseStageArtifact(args: {
 }): Promise<boolean> {
   const output = stageOutputPath(args.prepared, args.stage);
   if (!await pathExists(output) || !await hasCurrentStageFingerprint(args)) return false;
-  return verifyReusableArtifacts(
+  const verified = await verifyReusableArtifacts(
     args.prepared.artifacts,
     [output, stageFingerprintPath(args.prepared, args.stage), ...(args.additionalPaths ?? [])],
     { verifyModel: args.verifyModel },
   );
+  if (verified && args.stage === "train" && args.prepared.reinforcement && !args.config.dryRun) {
+    const { supervised } = trainingReportSchema.parse(await readJson(output));
+    const dir = join(args.prepared.artifacts.trainingDir, "sft");
+    const checkpoint = [join(dir, "model"), join(dir, "output", "model.tar.gz")]
+      .find(path => fileUri(path) === supervised?.model_artifact_uri);
+    if (!supervised || !checkpoint || await sha256Path(checkpoint) !== supervised.sha256) {
+      throw new Error("Supervised adapter integrity changed after training.");
+    }
+  }
+  return verified;
 }
 
 function createStoreReporter(input: {
@@ -1036,7 +1063,7 @@ async function ensureRunRecord(args: {
   }
 }
 
-async function computePreparedRun(args: {
+async function computePreparedRun(args: AdapterTrainers & {
   request: FineTuneRunRequest;
   config: LocalRunnerConfig;
   artifacts: RunArtifacts;
@@ -1114,6 +1141,8 @@ async function computePreparedRun(args: {
   };
   if (args.writeArtifacts) await writeJsonAtomic(artifacts.stageMetadataJson, metadata);
   return {
+    trainer: args.trainer,
+    reinforcement: args.reinforcement,
     request,
     artifacts,
     metadata,
@@ -1130,19 +1159,23 @@ function generalRegressionEvaluationConfig(config: LocalRunnerConfig): LocalRunn
   return { ...config, evaluation };
 }
 
-function generalRegressionRequiredPaths(
+function supervisedEvalPath(artifacts: RunArtifacts) {
+  return join(artifacts.trainingDir, "sft", "evaluation.json");
+}
+
+function evaluationEvidence(
   prepared: PreparedRun,
   kind: "baseline" | "candidate",
 ): string[] {
-  if (!prepared.generalRegression) return [];
-  return [
-    kind === "baseline"
-      ? prepared.artifacts.generalBaselineEvalJson
-      : prepared.artifacts.generalCandidateEvalJson,
-  ];
+  const paths: string[] = [];
+  if (prepared.generalRegression) {
+    paths.push(kind === "baseline" ? prepared.artifacts.generalBaselineEvalJson : prepared.artifacts.generalCandidateEvalJson);
+  }
+  if (kind === "candidate" && prepared.reinforcement) paths.push(supervisedEvalPath(prepared.artifacts));
+  return paths;
 }
 
-async function prepareStage(args: {
+async function prepareStage(args: AdapterTrainers & {
   request: FineTuneRunRequest;
   config: LocalRunnerConfig;
   artifacts: RunArtifacts;
@@ -1178,7 +1211,7 @@ async function prepareStage(args: {
         config: args.config,
         additionalPaths: stage === "train"
           ? []
-          : generalRegressionRequiredPaths(prepared, stage),
+          : evaluationEvidence(prepared, stage),
       });
     }
     await throwIfCancelled(args.store, args.request);
@@ -1219,7 +1252,7 @@ async function runBaselineStage(args: {
       stage: "baseline",
       prepared: args.prepared,
       config: args.config,
-      additionalPaths: generalRegressionRequiredPaths(args.prepared, "baseline"),
+      additionalPaths: evaluationEvidence(args.prepared, "baseline"),
     })
   ) {
     await throwIfCancelled(args.store, args.prepared.request);
@@ -1315,6 +1348,8 @@ async function runTrainStage(args: {
   reporter?: LocalRunReporter;
   runReporter: LocalRunReporter;
 }): Promise<TrainingReport> {
+  const { trainer } = args.prepared;
+  if (!trainer) throw new Error("Missing adapter trainer.");
   if (
     await canReuseStageArtifact({
       stage: "train",
@@ -1356,9 +1391,10 @@ async function runTrainStage(args: {
     status: "training",
     stage: "training",
     message: args.config.dryRun ? "Recording dry-run training result." : args.config.gpu ? "Launching training on your AWS GPU." : "Launching local training process.",
-    details: { training_backend: args.config.gpu && !args.config.dryRun ? "aws-ssh" : "local-uv", dry_run: args.config.dryRun },
+    details: { trainer: trainer.identity, dry_run: args.config.dryRun },
   });
   const training = await launchProcessTraining({
+    trainer, reinforcement: args.prepared.reinforcement,
     request: args.prepared.request,
     artifacts: args.prepared.artifacts,
     config: args.config,
@@ -1420,7 +1456,7 @@ async function runCandidateStage(args: {
       additionalPaths: [
         args.prepared.artifacts.trainingReportJson,
         stageFingerprintPath(args.prepared, "train"),
-        ...generalRegressionRequiredPaths(args.prepared, "candidate"),
+        ...evaluationEvidence(args.prepared, "candidate"),
       ],
     })
   ) {
@@ -1475,26 +1511,31 @@ async function runCandidateStage(args: {
     message: "Running candidate evaluation.",
     details: { model_artifact_uri: modelArtifact },
   });
-  const report = await evaluateExamples({
+  const evaluateAdapter = (adapterPath: string, outputPath: string) => evaluateExamples({
     kind: "candidate",
-    modelId: modelArtifact,
+    modelId: adapterPath,
     baseModelId: args.prepared.request.spec_snapshot.base_model,
     modelSource: args.prepared.baseModelForEvaluation,
     baseModelRevision: args.config.paths.baseModel
       ? undefined
       : args.prepared.metadata.base_model_revision ?? undefined,
-    adapterPath: modelArtifact,
+    adapterPath,
     sourceFingerprint: args.prepared.metadata.base_model_fingerprint ?? undefined,
     examples: args.prepared.examples,
     system: args.prepared.system,
     config: args.config,
-    outputPath: args.prepared.artifacts.candidateEvalJson,
+    outputPath,
     reporter: args.runReporter,
     maxExamples: args.prepared.maxEvalExamples,
     evalSplit: args.prepared.metadata.eval_split,
     sampleSeed: args.prepared.metadata.eval_sample_seed,
     shouldCancel: () => args.store.isCancellationRequested(args.prepared.request.run_id),
   });
+  if (training.supervised) {
+    await evaluateAdapter(training.supervised.model_artifact_uri, supervisedEvalPath(args.prepared.artifacts));
+    await throwIfCancelled(args.store, args.prepared.request);
+  }
+  const report = await evaluateAdapter(modelArtifact, args.prepared.artifacts.candidateEvalJson);
   if (args.prepared.generalRegression) {
     await updateRun({
       store: args.store,
@@ -1636,7 +1677,7 @@ async function runReportStage(args: {
     stage: "baseline",
     prepared: args.prepared,
     config: args.config,
-    additionalPaths: generalRegressionRequiredPaths(args.prepared, "baseline"),
+    additionalPaths: evaluationEvidence(args.prepared, "baseline"),
   });
   const currentCandidate = await canReuseStageArtifact({
     stage: "candidate",
@@ -1646,7 +1687,7 @@ async function runReportStage(args: {
     additionalPaths: [
       args.prepared.artifacts.trainingReportJson,
       stageFingerprintPath(args.prepared, "train"),
-      ...generalRegressionRequiredPaths(args.prepared, "candidate"),
+      ...evaluationEvidence(args.prepared, "candidate"),
     ],
   });
   if (!currentTraining || !currentBaseline || !currentCandidate) {
@@ -1659,8 +1700,8 @@ async function runReportStage(args: {
     stageFingerprintPath(args.prepared, "candidate"),
     args.prepared.artifacts.trainingReportJson,
     stageFingerprintPath(args.prepared, "train"),
-    ...generalRegressionRequiredPaths(args.prepared, "baseline"),
-    ...generalRegressionRequiredPaths(args.prepared, "candidate"),
+    ...evaluationEvidence(args.prepared, "baseline"),
+    ...evaluationEvidence(args.prepared, "candidate"),
   ], { verifyModel: true });
   await throwIfCancelled(args.store, args.prepared.request);
   await args.store.invalidateRunOutputs(args.prepared.request.run_id, { report: true });
@@ -1678,6 +1719,8 @@ async function runReportStage(args: {
   const candidate = evalReportSchema.parse(await readJson<unknown>(args.prepared.artifacts.candidateEvalJson));
   const training = trainingReportSchema.parse(await readJson<unknown>(args.prepared.artifacts.trainingReportJson));
   const comparison = compareEvalReports(baseline, candidate);
+  const supervised = training.supervised
+    ? evalReportSchema.parse(await readJson(supervisedEvalPath(args.prepared.artifacts))) : undefined;
   let generalRegression: RunReport["general_regression"];
   if (args.prepared.generalRegression) {
     const generalBaseline = evalReportSchema.parse(
@@ -1723,9 +1766,15 @@ async function runReportStage(args: {
     baseline,
     candidate,
     comparison,
+    reinforcement: supervised ? {
+      settings: args.prepared.request.hyperparameters.rl,
+      supervised,
+      base_to_supervised: compareEvalReports(baseline, supervised),
+      supervised_to_rl: compareEvalReports(supervised, candidate),
+    } : undefined,
     task_quality: args.config.evaluation.taskQuality ? {
       policy: args.config.evaluation.taskQuality,
-      ...evaluateTaskQuality(baseline, candidate, args.config.evaluation.taskQuality),
+      ...adapterQuality(baseline, candidate, args.config.evaluation.taskQuality, supervised),
     } : undefined,
     general_regression: generalRegression,
     training,
@@ -1789,6 +1838,7 @@ async function runReportStage(args: {
 }
 
 export async function runLocalPipeline(input: {
+  trainers?: TrainingBackends;
   request: FineTuneRunRequest;
   config: LocalRunnerConfig;
   pipeline: LocalPipeline;
@@ -1803,6 +1853,10 @@ export async function runLocalPipeline(input: {
     config: input.config,
   });
   input = { ...input, ...validated };
+  const trainer = pipeline.steps.some(step => step.uses === "train")
+    ? await resolveTrainer("adapter", input.trainers, !!input.config.gpu) : undefined;
+  const reinforcement = trainer && input.request.hyperparameters.rl && !input.config.dryRun
+    ? await resolveTrainer("adapterRl", input.trainers) : undefined;
   const startedPerf = performance.now();
   const startedAt = new Date().toISOString();
   const prefix = artifactPrefix(input.request);
@@ -1825,6 +1879,7 @@ export async function runLocalPipeline(input: {
     try {
       await throwIfCancelled(store, input.request);
       prepared = await prepareStage({
+        trainer, reinforcement,
         request: input.request,
         config: input.config,
         artifacts,
@@ -1832,6 +1887,8 @@ export async function runLocalPipeline(input: {
         reporter: input.reporter,
       });
       await writeJsonAtomic(join(artifacts.runDir, "resolved-workflow.json"), {
+        trainer: trainer?.identity,
+        reinforcement: reinforcement?.identity,
         spec: input.projectSpec ?? {
           ...input.request.spec_snapshot,
           hyperparameters: input.request.hyperparameters,
@@ -1924,6 +1981,7 @@ export async function runLocalPipeline(input: {
 
 /** Backwards-compatible one-command entry point for the canonical v1 recipe. */
 export async function runLocalFineTune(input: {
+  trainers?: TrainingBackends;
   request: FineTuneRunRequest;
   config: LocalRunnerConfig;
   reporter?: LocalRunReporter;

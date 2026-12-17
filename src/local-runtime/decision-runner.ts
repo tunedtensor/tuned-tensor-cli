@@ -1,3 +1,4 @@
+import { resolveTrainer, type TrainerIdentity, type TrainingBackends } from "./training-backends.js";
 import { sha256Path } from "./audit.js";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -63,6 +64,7 @@ export interface DecisionStepResult {
   report?: EvalReport;
   decision_metrics?: DecisionMetrics;
   training?: Record<string, unknown>;
+  trainer?: TrainerIdentity;
   comparison?: ReturnType<typeof compareEvalReports> & { log_loss_delta: number; brier_delta: number; macro_f1_delta: number };
 }
 
@@ -303,10 +305,13 @@ export async function runDecisionPipeline(args: {
   specPath: string;
   outputDir?: string;
   spawnStep?: DecisionStepSpawn;
+  trainers?: TrainingBackends;
   onProgress?: (message: string) => void;
 }): Promise<DecisionPipelineResult> {
   assertDecisionPlanSupported(args.plan);
   const model = resolveDecisionModel(args.spec.base_model);
+  const trainer = args.plan.steps.some(step => step.uses === "train")
+    ? await resolveTrainer("decision", args.trainers) : undefined;
   const specDir = dirname(resolve(args.specPath));
   const outputDir = resolve(args.outputDir ?? (args.spec.runtime?.artifactRoot
     ? join(resolve(specDir, args.spec.runtime.artifactRoot), "decision-runs", randomUUID())
@@ -341,6 +346,7 @@ export async function runDecisionPipeline(args: {
     spec: args.spec,
     plan: args.plan,
     model: { id: model.id, revision: model.revision },
+    trainer: trainer?.identity,
     question,
     split: { seed, train: split.train.length, eval: split.holdout.length },
   });
@@ -359,6 +365,7 @@ export async function runDecisionPipeline(args: {
     const metricsPath = join(stepDir, "metrics.json");
 
     if (step.uses === "train") {
+      if (!trainer) throw new Error("Missing decision trainer.");
       const modelDir = join(stepDir, "model");
       args.onProgress?.(`${step.id}: fine-tuning ${model.id} on ${split.train.length} examples (log: ${logPath})`);
       await writePrivateJson(configPath, {
@@ -376,14 +383,18 @@ export async function runDecisionPipeline(args: {
         seed: hp.seed ?? 0,
         device,
       });
-      await spawnStep({ entrypoint: "train.py", configPath, logPath, stepId: step.id, onProgress: args.onProgress });
+      await trainer.train({
+        configPath, modelDir, metricsPath,
+        runPython: entrypoint => spawnStep({ entrypoint, configPath, logPath, stepId: step.id, onProgress: args.onProgress }),
+      });
+      await requireRegularNonemptyFile(metricsPath, `Decision step "${step.id}" metrics`);
       const metrics = await readJsonObject(metricsPath, `Decision step "${step.id}" metrics`);
       if (metrics.ok !== true) throw new Error(`Decision step "${step.id}" metrics must report ok: true.`);
       await requireRegularNonemptyFile(join(modelDir, "model.safetensors"), `Decision step "${step.id}" model.safetensors`);
       await readJsonObject(join(modelDir, "rl_agent_config.json"), `Decision step "${step.id}" rl_agent_config.json`);
       producedModels.set(step.id, modelDir);
       tunedModelDir = modelDir;
-      steps.push({ id: step.id, uses: step.uses, model: modelDir, training: metrics });
+      steps.push({ id: step.id, uses: step.uses, model: modelDir, trainer: trainer.identity, training: metrics });
       continue;
     }
 

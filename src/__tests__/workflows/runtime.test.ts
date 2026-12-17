@@ -1,3 +1,6 @@
+import { tarGzipEntries } from "../tar-fixture.js";
+import { sgdTrainer } from "../sgd-trainer.js";
+import { trainingBackends, type AdapterJob } from "../../local-runtime/training-backends.js";
 import * as runtime from "../../local-runtime/package-root.js";
 import { createTunedTensorTools } from "../../agent-tools.js";
 import { approvePreparedAction } from "../../agent-approval.js";
@@ -13,7 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activateModel, getActiveModel } from "../../local-runtime/active-model.js";
-import { fineTuneRunRequestSchema, localRunnerConfigSchema } from "../../local-runtime/contracts.js";
+import { adapterRlSchema, fineTuneRunRequestSchema, localRunnerConfigSchema } from "../../local-runtime/contracts.js";
 import { runLocalFineTune } from "../../local-runtime/orchestrator.js";
 import { runLoggedProcess } from "../../local-runtime/process-runner.js";
 import { createLocalStore } from "../../local-runtime/store.js";
@@ -65,16 +68,20 @@ async function json(path: string) {
 let root: string;
 let regressGeneral: boolean;
 let regressTask: boolean;
+let regressRl: boolean;
 let trainedPrompts: string[];
 let trainedModelDir: string | undefined;
+let supervisedPath: string | undefined;
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "tt-workflow-"));
   vi.stubEnv("TUNED_TENSOR_HOME", join(root, "tt-home"));
   regressGeneral = false;
   regressTask = false;
+  regressRl = false;
   trainedPrompts = [];
   trainedModelDir = undefined;
+  supervisedPath = undefined;
   vi.mocked(runLoggedProcess).mockReset();
   vi.mocked(runLoggedProcess).mockImplementation(async (args) => {
     expect(args.command).toBe("uv");
@@ -113,7 +120,19 @@ beforeEach(async () => {
       // and this suite makes no claim about actual model quality or GPU execution.
       await writeFile(join(modelDir, "adapter_model.safetensors"), "test adapter bytes");
       await writeFile(join(modelDir, "adapter_config.json"), JSON.stringify({ peft_type: "LORA" }));
-      await writeFile(join(modelDir, "training-metrics.json"), JSON.stringify({ loss: 0.1 }));
+      const hp = await json(args.env!.TT_HYPERPARAMETERS_PATH!);
+      if (hp.rl_adapter) {
+        expect(args.commandArgs.at(-1)).toMatch(/rl\.py$/);
+        expect(hp.rl_adapter).toBe(supervisedPath);
+        expect(modelDir).not.toBe(supervisedPath);
+        expect(hp.rl_steps).toBe("2");
+      } else {
+        supervisedPath = modelDir;
+      }
+      const metrics = hp.rl_adapter
+        ? { algorithm: hp.rl_algorithm, reward: hp.rl_reward, steps: 2, mean_reward: 0.5 }
+        : { loss: 0.1 };
+      await writeFile(join(modelDir, "training-metrics.json"), JSON.stringify(metrics));
       return { exitCode: 0, stderr: "" };
     }
 
@@ -122,13 +141,19 @@ beforeEach(async () => {
     const outputPath = args.commandArgs[args.commandArgs.indexOf("--output") + 1]!;
     const input = await json(inputPath);
     expect(input.protocol_version).toBe(3);
-    expect(input.adapter_path).toBe(input.kind === "candidate" ? trainedModelDir : undefined);
+    if (input.kind === "candidate" && input.adapter_path === supervisedPath) {
+      expect(supervisedPath).toBeDefined();
+    } else {
+      expect(input.adapter_path).toBe(input.kind === "candidate" ? trainedModelDir : undefined);
+    }
     const results = input.examples.map((example: { id: string; input: string }) => {
       // The inference boundary receives prompts, never held-out answers.
       expect(Object.keys(example).sort()).toEqual(["id", "input"]);
       expect(answers.has(example.input)).toBe(true);
       const general = generalExamples.some((entry) => entry.input === example.input);
-      const wrong = general ? regressGeneral && input.kind === "candidate" : regressTask ? input.kind === "candidate" : input.kind === "baseline";
+      const wrongTask = regressRl ? input.kind === "baseline" || input.adapter_path !== supervisedPath
+        : regressTask ? input.kind === "candidate" : input.kind === "baseline";
+      const wrong = general ? regressGeneral && input.kind === "candidate" : wrongTask;
       return { id: example.id, actual: wrong ? "incorrect" : answers.get(example.input), latency_ms: 2 };
     });
     await writeFile(outputPath, JSON.stringify({
@@ -229,6 +254,199 @@ describe("local adapter workflow contract", () => {
     expect(cliJson("models", "rollback")).toMatchObject({ active: "base" });
     expect((await getActiveModel(store)).model).toBeNull();
   }, 20_000);
+
+  it("keeps supervised and RL checkpoints separate and verifies them on reuse", async () => {
+    const { config, store } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+    const run = () => runLocalFineTune({ request: input, config });
+    const { report } = await run();
+    expect(report.training.supervised?.model_artifact_uri).not.toBe(report.training.model_artifact_uri);
+    expect(report.training.trainer?.id).toBe("peft-rl");
+    expect(report.training.metrics?.mean_reward).toBe(0.5);
+    expect(report.reinforcement?.base_to_supervised.avg_score_delta).toBe(1);
+    expect(report.reinforcement?.supervised_to_rl.avg_score_delta).toBe(0);
+    expect(report.reinforcement?.supervised.results.map(r => r.prompt)).toEqual(report.candidate.results.map(r => r.prompt));
+    expect(trainedPrompts).not.toContain(report.candidate.results[0].prompt);
+    expect((await store.listModels()).map(m => m.artifact_uri)).toEqual([report.training.model_artifact_uri]);
+    vi.mocked(runLoggedProcess).mockClear();
+    expect((await run()).report.reinforcement).toEqual(report.reinforcement);
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+    await writeFile(join(supervisedPath!, "adapter_model.safetensors"), "changed");
+    await expect(run()).rejects.toThrow(/integrity changed/i);
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+  });
+
+  it("uses the same archive-only checkpoint for RL, supervised scoring and reuse", async () => {
+    const { config } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+    const adapter = {
+      id: "archive-only", fingerprint: async () => "3".repeat(64),
+      async train(job: AdapterJob) {
+        supervisedPath = join(job.outputDir, "model.tar.gz");
+        await writeFile(supervisedPath, tarGzipEntries([
+          { name: "model/adapter_config.json", contents: Buffer.from('{"peft_type":"LORA"}') },
+          { name: "model/adapter_model.safetensors", contents: Buffer.from("supervised weights") },
+        ]));
+        await writeFile(join(job.modelDir, "training-metrics.json"), '{"loss":0.1}');
+      },
+    };
+    const run = () => runLocalFineTune({ request: input, config, trainers: { ...trainingBackends, adapter } });
+    const { report } = await run();
+    expect(fileURLToPath(report.training.supervised!.model_artifact_uri)).toBe(supervisedPath);
+    expect(report.reinforcement?.supervised.avg_score).toBe(1);
+    vi.mocked(runLoggedProcess).mockClear();
+    await run();
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+    await writeFile(supervisedPath!, "changed");
+    await expect(run()).rejects.toThrow(/integrity changed/i);
+  });
+
+  it.each(["training-report.json", "training/sft/evaluation.json"])(
+    "verifies %s before the baseline can refresh the manifest", async path => {
+      const { config } = await setup();
+      const input = request();
+      input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+      const run = () => runLocalFineTune({ request: input, config });
+      const { artifactDir } = await run();
+      const file = join(artifactDir, path);
+      const edited = await json(file);
+      if (edited.metrics) edited.metrics.mean_reward = 0.9;
+      else edited.avg_score = 0.9;
+      await writeFile(file, JSON.stringify(edited));
+      vi.mocked(runLoggedProcess).mockClear();
+      await expect(run()).rejects.toThrow(/integrity verification failed/i);
+      expect(runLoggedProcess).not.toHaveBeenCalled();
+    },
+  );
+
+  it("blocks activation when RL loses the supervised gain despite matching the base", async () => {
+    const { config, store } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+    regressRl = true;
+    const { report } = await runLocalFineTune({ request: input, config });
+    expect(report.comparison.avg_score_delta).toBe(0);
+    expect(report.reinforcement?.supervised_to_rl.avg_score_delta).toBe(-1);
+    await writeFile(join(root, "tunedtensor.json"), JSON.stringify({ id: input.behavior_spec_id, ...input.spec_snapshot }));
+    expect(await inspectProjectReport(root, input.run_id)).toMatchObject({
+      reinforcement: { supervised: { score: 1 }, supervised_to_rl_delta: -1, mean_training_reward: 0.5 },
+      activation_eligible: false, task_quality: { passed: false },
+    });
+    await expect(activateModel(store, `local-${input.run_id}`)).rejects.toThrow(/RL compared with supervised/);
+    expect((await getActiveModel(store)).model).toBeNull();
+  });
+
+  it("swaps only the reinforcement backend and invalidates the previous training result", async () => {
+    const { config } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+    const first = await runLocalFineTune({ request: input, config });
+    const adapterRl = {
+      id: "fixture-rl", fingerprint: async () => "2".repeat(64),
+      async train(job: AdapterJob) {
+        expect(job.hyperparameters.rl_adapter).toBe(supervisedPath);
+        trainedModelDir = job.modelDir;
+        await writeFile(join(job.modelDir, "adapter_model.safetensors"), "replacement weights");
+        await cp(join(supervisedPath!, "adapter_config.json"), join(job.modelDir, "adapter_config.json"));
+        await writeFile(join(job.modelDir, "training-metrics.json"), JSON.stringify({
+          algorithm: "reinforce", reward: "exact_match", steps: 2, mean_reward: 1,
+        }));
+      },
+    };
+    const { report } = await runLocalFineTune({ request: input, config, trainers: { ...trainingBackends, adapterRl } });
+    expect(report.training.supervised?.trainer).toEqual(first.report.training.supervised?.trainer);
+    expect(report.training.trainer?.id).toBe("fixture-rl");
+    expect(report.training.metrics?.mean_reward).toBe(1);
+    expect(report.candidate.results).toEqual(first.report.candidate.results);
+  });
+
+  it("rejects RL failure or mismatched metrics without publishing the intermediate adapter", async () => {
+    const { config, store } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "exact_match" });
+    const adapterRl = {
+      id: "replacement-rl", fingerprint: async () => "1".repeat(64),
+      async train(job: AdapterJob) {
+        expect(job.hyperparameters.rl_adapter).toBe(supervisedPath);
+        await writeFile(join(job.modelDir, "training-metrics.json"), '{"steps":1}');
+      },
+    };
+    await expect(runLocalFineTune({ config, request: input, trainers: { ...trainingBackends, adapterRl } }))
+      .rejects.toThrow(/RL metrics/);
+    expect(await store.listModels()).toEqual([]);
+  });
+
+  it("rejects numeric rewards for classification labels before starting the workflow", async () => {
+    const { config } = await setup();
+    const input = request();
+    input.hyperparameters.rl = adapterRlSchema.parse({ steps: 2, reward: "numeric_accuracy" });
+    await expect(runLocalFineTune({ config, request: input })).rejects.toThrow(/numeric_accuracy/);
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+  });
+
+  it("swaps a trainer without changing the split, evaluator or publication checks", async () => {
+    const { config, cliJson } = await setup();
+    const input = { config, request: request() };
+    const original = await runLocalFineTune(input);
+    expect(original.report.training.trainer?.id).toBe("transformers-peft");
+    const originalPrompts = trainedPrompts;
+    vi.mocked(runLoggedProcess).mockClear();
+    const trainers = { ...trainingBackends, adapter: sgdTrainer };
+    const replacement = await runLocalFineTune({ ...input, trainers });
+    expect(replacement.report.training.trainer?.id).toBe("fixture-sgd");
+    expect(replacement.report.training.command?.at(-1)).toMatch(/sgd_fixture\.py$/);
+    expect(trainedPrompts).toEqual(originalPrompts);
+    expect(replacement.report.baseline.results).toEqual(original.report.baseline.results);
+    expect(vi.mocked(runLoggedProcess).mock.calls.map(([args]) => args.stage))
+      .toEqual(["training", "evaluating_candidate", "evaluating_candidate"]);
+    expect(cliJson("models", "verify", "local-" + firstRunId)).toMatchObject({ ok: true });
+
+    vi.mocked(runLoggedProcess).mockClear();
+    await runLocalFineTune({ ...input, trainers });
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+    const changed = { ...sgdTrainer, fingerprint: async () => "f".repeat(64) };
+    await runLocalFineTune({ ...input, trainers: { ...trainers, adapter: changed } });
+    expect(vi.mocked(runLoggedProcess).mock.calls[0][0].stage).toBe("training");
+  }, 20_000);
+
+  it("passes only training data to an in-process trainer and skips it during a dry run", async () => {
+    const { config } = await setup();
+    const train = vi.fn(async (job: AdapterJob) => {
+      expect(job).not.toHaveProperty("request");
+      expect(job.hyperparameters.base_model).toBe("Qwen/Qwen3.5-2B");
+      expect(await job.shouldCancel?.()).toBe(false);
+      const rows = (await readFile(job.trainPath, "utf8")).trim().split("\n");
+      expect(rows).toHaveLength(3);
+      trainedModelDir = job.modelDir;
+      await writeFile(join(job.modelDir, "adapter_model.safetensors"), "test adapter");
+      await writeFile(join(job.modelDir, "adapter_config.json"), '{"peft_type":"LORA"}');
+      await writeFile(join(job.modelDir, "training-metrics.json"), JSON.stringify({ rows: rows.length }));
+    });
+    const adapter = { id: "in-process", train, fingerprint: async () => "1".repeat(64) };
+    const trainers = { ...trainingBackends, adapter };
+    await runLocalFineTune({ config: { ...config, dryRun: true }, request: request(), trainers });
+    expect(train).not.toHaveBeenCalled();
+    const result = await runLocalFineTune({ config, request: request(secondRunId), trainers });
+    expect(train).toHaveBeenCalledOnce();
+    expect(result.report.training).toMatchObject({ trainer: { id: adapter.id }, provider: "local", metrics: { rows: 3 } });
+  });
+
+  it.each(["failed", "dry", "missing", "no-model"])("refuses %s trainer output before registration", async failure => {
+    const { config, store } = await setup();
+    const train = async (job: AdapterJob) => {
+      if (failure === "failed") throw new Error("training failed");
+      if (failure === "missing") return;
+      await writeFile(join(job.modelDir, "training-metrics.json"),
+        JSON.stringify(failure === "dry" ? { dry_run: true } : { loss: 1 }));
+    };
+    const adapter = { id: "broken", train, fingerprint: async () => "1".repeat(64) };
+    await expect(runLocalFineTune({ config, request: request(), trainers: { ...trainingBackends, adapter } }))
+      .rejects.toThrow(/training failed|training-metrics|artifact|adapter|weights/i);
+    expect(await store.listModels()).toEqual([]);
+    expect(vi.mocked(runLoggedProcess).mock.calls.some(([args]) => args.stage === "evaluating_candidate")).toBe(false);
+  });
 
   it("a replacement evaluator invalidates both prediction caches without retraining", async () => {
     const { config } = await setup();

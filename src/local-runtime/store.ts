@@ -67,7 +67,7 @@ export interface LocalModelRecord {
   run_id: string;
   behavior_spec_id: string;
   name: string;
-  provider: "local-uv" | "aws-ssh";
+  provider: TrainingReport["provider"];
   base_model: string;
   artifact_uri: string;
   artifact_dir: string;
