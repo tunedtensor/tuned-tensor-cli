@@ -327,7 +327,9 @@ it.each([
   try {
     await mkdir(join(root, "run"));
     await writeFile(join(root, "run/resolved-workflow.json"), JSON.stringify({ spec: { engine } }));
-    await expect(quantizeModel(join(root, "run"), { output: join(root, "out") })).rejects.toThrow(error);
+    for (const format of [undefined, "q4_k_m"]) {
+      await expect(quantizeModel(join(root, "run"), { output: join(root, "out"), format })).rejects.toThrow(error);
+    }
     expect(await readdir(root)).toEqual(["run"]);
   } finally {
     await rm(root, { recursive: true, force: true });

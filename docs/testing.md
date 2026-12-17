@@ -147,6 +147,35 @@ remain separate operations.
 npx vitest run src/__tests__/decision-prediction.test.ts
 ```
 
+## Adding a quantization backend
+
+`tt models quantize` uses reviewed, build-time registrations. Follow the
+[linear INT8 example](../src/__tests__/fixtures/linear-quantizer.ts) and
+[shared contract](../src/local-runtime/quantization.ts).
+
+1. Implement `QuantizationBackend` with a unique ID, lowercase formats and a
+   `matches` predicate over the directory listing and optional `config.json`.
+   Omit `defaultFormat` to offer a new format alongside an existing default.
+   TT requires exactly one match for the requested format or default.
+2. In `prepare`, validate the input and options before staging. Return the
+   manifest kind, a model filename and an `exportAndVerify` function. Write
+   only the standalone files into the supplied bundle. Reload the result,
+   run an inference probe and return the original weight byte count. Throw
+   on failure. TT handles cleanup, size checks, hashing and publication.
+3. Register the implementation in `quantizationBackends` in
+   [quantize.ts](../src/local-runtime/quantize.ts). Add a fixture to the
+   [contract tests](../src/__tests__/quantization.test.ts) and exercise
+   the packaged CLI with real weights. Review help text and agent permissions
+   separately when shipping a new format.
+
+The contract tests register a third implementation in an isolated registry.
+It quantizes float32 weights to signed bytes, reloads the file and checks a
+linear prediction. The production CLI excludes this fixture.
+
+```sh
+npx vitest run src/__tests__/quantization.test.ts src/__tests__/decision-inference.test.ts
+```
+
 ## Real agent evaluation
 
 The deterministic tests cannot establish whether a model interprets ordinary
