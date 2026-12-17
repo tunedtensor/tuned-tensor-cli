@@ -48,7 +48,7 @@ if counter_path:
     open(counter_path, "w").write(str(current + 1))
 
 mode = config.get("mode", "success")
-if mode in ("batch-interrupt", "batch-success"):
+if mode in ("batch-interrupt", "batch-success", "batch-wrong-model"):
     import contextlib
     from types import SimpleNamespace
     sys.path.insert(0, config["fixtures"])
@@ -63,6 +63,10 @@ if mode in ("batch-interrupt", "batch-success"):
     sys.argv = ["evaluate.py", "--input", input_path, "--output", output_path, "--checkpoint", checkpoint]
     try:
         evaluate.main()
+        if mode == "batch-wrong-model":
+            response = json.loads(Path(output_path).read_text())
+            response["model_id"] = "different-model"
+            Path(output_path).write_text(json.dumps(response))
     finally:
         Path(config["batches"]).write_text(json.dumps(model.calls))
     raise SystemExit(0)
@@ -211,6 +215,38 @@ test("Transformers evaluation uses the strict text-only protocol and opaque IDs"
   }
 });
 
+function configureBatchWorker(root: string, mode: string) {
+  return writeFile(join(root, "fake-uv-config.json"), JSON.stringify({
+    mode, fixtures: resolve("training/adapter/tests"), batches: join(root, "batches.json"),
+  }));
+}
+
+test("retry regenerates predictions after a worker identity mismatch", { skip: process.platform === "win32" }, async () => {
+  const root = await mkdtemp(join(tmpdir(), "tt-rejected-checkpoint-"));
+  try {
+    await writeFakeUv(root);
+    const config = configFor(root, { baselineCache: true });
+    config.evaluation.inference.maxNewTokens = 8;
+    const batches = join(root, "batches.json");
+    const run = async (mode: string) => {
+      await configureBatchWorker(root, mode);
+      return evaluateExamples({
+        kind: "baseline", modelId: "Qwen/Qwen3.5-2B", examples: [{ input: "a", output: "reply:a" }],
+        system: "Answer.", config, outputPath: join(root, mode, "baseline.json"),
+      });
+    };
+    await assert.rejects(run("batch-wrong-model"), /identity mismatch for model_id/);
+    const cache = await readdir(join(config.storeRoot!, "cache", "baseline-evals"));
+    assert.equal(cache.length, 1);
+    assert.match(cache[0], /\.checkpoint\.json\.rejected-/);
+    const report = await run("batch-success");
+    assert.equal(report.avg_score, 1);
+    assert.deepEqual(JSON.parse(await readFile(batches, "utf8")), [1]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("interrupted Python batches resume across baseline runs and timeout changes", { skip: process.platform === "win32" }, async () => {
   const root = await mkdtemp(join(tmpdir(), "tt-evaluation-resume-"));
   try {
@@ -218,21 +254,18 @@ test("interrupted Python batches resume across baseline runs and timeout changes
     const config = configFor(root, { baselineCache: true });
     config.evaluation.inference.batchSize = 2;
     config.evaluation.inference.maxNewTokens = 8;
-    const fixtureConfig = (mode: string) => writeFile(join(root, "fake-uv-config.json"), JSON.stringify({
-      mode, fixtures: resolve("training/adapter/tests"), batches: join(root, "batches.json"),
-    }));
     const events: Array<{ message: string; details?: Record<string, unknown> }> = [];
     const common = {
       kind: "baseline" as const, modelId: "Qwen/Qwen3.5-2B",
       examples: ["a", "long prompt", "third", "fourth", "last"].map((input) => ({ input, output: `reply:${input}` })),
       system: "Answer.", config, reporter: { onEvent(event: typeof events[number]) { events.push(event); } },
     };
-    await fixtureConfig("batch-interrupt");
+    await configureBatchWorker(root, "batch-interrupt");
     await assert.rejects(evaluateExamples({ ...common, outputPath: join(root, "first", "baseline.json") }), /interrupted/);
     assert.deepEqual(JSON.parse(await readFile(join(root, "batches.json"), "utf8")), [2, 2]);
     const checkpoints = await readdir(join(config.storeRoot!, "cache", "baseline-evals"));
     assert.equal(checkpoints.filter((name) => name.endsWith(".checkpoint.json")).length, 1);
-    await fixtureConfig("batch-success");
+    await configureBatchWorker(root, "batch-success");
     config.evaluation.timeoutMs *= 2;
     const report = await evaluateExamples({ ...common, outputPath: join(root, "retry", "baseline.json") });
     assert.equal(report.avg_score, 1);

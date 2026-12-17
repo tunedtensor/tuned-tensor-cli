@@ -2,7 +2,7 @@ import { runGpuProcess, gpuBaseModelPath, type GpuFile } from "./gpu-executor.js
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { workerFingerprint } from "./worker-fingerprint.js";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   evalReportSchema,
@@ -527,9 +527,26 @@ async function runTransformersInference(args: {
       `Transformers inference exited ${result.exitCode}: ${result.stderr.slice(-2000)}\nCheckpoint: ${checkpointPath}. Full log: ${logPath}`,
     );
   }
-  let output: unknown;
   try {
-    output = JSON.parse(await readFile(outputPath, "utf8"));
+    const output = await readInferenceOutput(outputPath);
+    const expectedIds = args.examples.map((_, index) => String(index));
+    return {
+      generation_config: payload.generation,
+      results: parseBatchPredictions(output, expectedIds, identity),
+    };
+  } catch (error) {
+    // The worker saves batches before TT validates its final response. Preserve
+    // rejected evidence outside the retry path. Interrupted jobs still resume.
+    await rename(checkpointPath, `${checkpointPath}.rejected-${identity.request_id}`).catch(cause => {
+      if (cause.code !== "ENOENT") throw cause;
+    });
+    throw error;
+  }
+}
+
+async function readInferenceOutput(outputPath: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(outputPath, "utf8"));
   } catch (error) {
     throw new Error(
       `Transformers inference did not write valid JSON: ${
@@ -537,11 +554,6 @@ async function runTransformersInference(args: {
       }`,
     );
   }
-  const expectedIds = args.examples.map((_, index) => String(index));
-  return {
-    generation_config: payload.generation,
-    results: parseBatchPredictions(output, expectedIds, identity),
-  };
 }
 
 /**

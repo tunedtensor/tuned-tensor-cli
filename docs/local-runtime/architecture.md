@@ -156,7 +156,10 @@ checkpoints include a fingerprint of the evaluator, its shared model code
 and the locked runtime. An evaluator-only edit invalidates both while keeping
 verified training reusable. Before scoring, TT checks the worker response
 against the request ID, protocol, provider, model, base revision, adapter
-path and generation settings.
+path and generation settings. If a worker exits successfully but returns
+an invalid response, TT moves its checkpoint to a `.rejected-<request-id>`
+file so retries regenerate those predictions. Ordinary timeouts and
+interruptions keep their resumable batches.
 Checkpoints contain generated text; remove them when no longer needed.
 
 For a smoke run, explicitly set a small deterministic sample, for example:
