@@ -119,6 +119,34 @@ Discovery alone grants no execution permission. Run
 `npx vitest run src/__tests__/agent-command-action.test.ts` to exercise
 policy coverage, stale approvals, rejection, replay and continuation.
 
+## Adding a decision prediction backend
+
+A backend is reviewed TypeScript registered when the CLI is built. Project
+files cannot load code or name commands. To add an implementation for
+`tt models predict`, follow the [keyword example](../src/__tests__/fixtures/keyword-backend.ts)
+and the [shared contract](../src/local-runtime/decision-prediction.ts).
+
+1. Give the backend a unique ID. Use `matches` to recognize its files by
+   name and `open` to validate the artifact and return its question and predictor.
+   Reject missing, corrupt or incompatible model files before reading user inputs.
+2. Implement `predict` for batches of opaque IDs and text. Return one row per
+   ID with a label, complete probability distribution, confidence and latency
+   in milliseconds. TT validates these results, restores input order and applies
+   the user's confidence and fallback settings.
+3. Add the implementation to `decisionBackends` in
+   [decision-inference.ts](../src/local-runtime/decision-inference.ts) and add a
+   fixture to [the contract tests](../src/__tests__/decision-prediction.test.ts).
+   Test a real artifact with the packaged CLI before shipping.
+
+The contract suite registers an in-process keyword predictor alongside Laya
+and ONNX in an isolated registry. It runs the same policy tests for all three.
+The keyword predictor is excluded from production. Export and benchmarking
+remain separate operations.
+
+```sh
+npx vitest run src/__tests__/decision-prediction.test.ts
+```
+
 ## Real agent evaluation
 
 The deterministic tests cannot establish whether a model interprets ordinary

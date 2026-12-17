@@ -128,9 +128,18 @@ tt models predict run --input new.jsonl --fields text --pii-model ./piiranha --j
 tt models predict run --input masked.jsonl --min-confidence 0.85 --batch-size 8 --json
 ```
 
-Pass the directory from `tt pipeline run --output run`. Prediction needs a
-single training step, the saved workflow and the trained checkpoint. Match
-the [text columns and masking options](../datasets.md#prepare-labelled-jsonl)
+TT selects a prediction backend from the directory you pass to `tt models predict`.
+
+- For native Laya, pass the run directory from `tt pipeline run --output run`.
+  It needs one training step, the saved workflow and the trained checkpoint.
+- For INT8 ONNX, pass the complete [exported bundle](quantization.md).
+  The CPU predictor checks the manifest and model hash before loading it.
+
+Keep runs and exports in separate directories. TT rejects a directory that
+matches multiple backends. If the selected backend fails validation, TT stops
+without trying another backend. Both paths use the same input and output format.
+
+Match the [text columns and masking options](../datasets.md#prepare-labelled-jsonl)
 used during preparation. The default input field is `input`.
 
 Each nonblank JSONL record gets an ID starting at `row-0`, the raw

@@ -2,7 +2,7 @@ import { sha256File } from "./audit.js";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { decisionSupportHashes, inferBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
+import { decisionSupportHashes, exportDecisionBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
 import { classificationMetrics } from "./decision-metrics.js";
 import { offlineExportEnvironment } from "./huggingface-cache.js";
 import {
@@ -32,7 +32,7 @@ async function decision(data: DecisionSource, bundle: string) {
   const sourceBytes = (await stat(join(checkpoint, "model.safetensors"))).size;
   await writeFile(join(bundle, "question.json"), JSON.stringify(question, null, 2) + "\n", { mode: 0o600 });
   const rows = "rows" in data ? data.rows : [{ id: "probe", input: "Hello" }];
-  const predictions = await inferBundle(bundle, question, rows, 8, checkpoint);
+  const predictions = await exportDecisionBundle(checkpoint, bundle, question, { rows, batchSize: 8 });
   const details = { source_bytes: sourceBytes, support_sha256: await decisionSupportHashes(bundle) };
   if (!("rows" in data)) return details;
   const expected = data.rows.map(row => row.output);

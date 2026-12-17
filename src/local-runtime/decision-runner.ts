@@ -98,18 +98,26 @@ export function canonicalLabel(labels: string[], output: string): string {
   return label;
 }
 
-export async function readDecisionPredictions(path: string, ids: string[], labels: string[]): Promise<Prediction[]> {
-  const rows = (await readFile(path, "utf8")).split("\n").filter((line) => line.trim())
-    .map((line) => JSON.parse(line) as Prediction);
-  if (rows.length !== ids.length || new Set(rows.map((row) => row.id)).size !== rows.length) {
-    throw new Error(`Decision predictions must contain exactly one row per evaluation ID: ${path}`);
+export async function readPredictionRows(path: string): Promise<Prediction[]> {
+  return (await readFile(path, "utf8")).split("\n").filter(line => line.trim()).map(line => JSON.parse(line));
+}
+
+/** All implementations, including in-process predictors, must return one valid result per input. */
+export function validateDecisionPredictions(rows: Prediction[], ids: string[], labels: string[]): Prediction[] {
+  const byId = new Map<string, Prediction>();
+  if (!Array.isArray(rows) || rows.length !== ids.length || new Set(ids).size !== ids.length) {
+    throw new Error("Decision predictions must contain exactly one row per evaluation ID.");
   }
-  for (const row of rows) validatePrediction(row, labels);
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return ids.map((id) => {
+  for (const row of rows) {
+    if (typeof row?.id !== "string" || byId.has(row.id)) {
+      throw new Error("Decision predictions must contain exactly one row per evaluation ID.");
+    }
+    validatePrediction(row, labels);
+    byId.set(row.id, row);
+  }
+  return ids.map(id => {
     const row = byId.get(id);
-    if (!row) throw new Error(`Decision predictions are missing row ${id}: ${path}`);
-    if (!labels.includes(row.prediction)) throw new Error(`Decision prediction for ${id} is not a label: ${row.prediction}`);
+    if (!row) throw new Error(`Decision predictions are missing row ${id}.`);
     return row;
   });
 }
@@ -117,7 +125,7 @@ export async function readDecisionPredictions(path: string, ids: string[], label
 /** Reject malformed distributions instead of turning them into plausible metrics. */
 function validatePrediction(row: Prediction, labels: string[]): void {
   const values = row?.probabilities;
-  if (!values || Object.keys(values).length !== labels.length
+  if (!values || typeof values !== "object" || Array.isArray(values) || Object.keys(values).length !== labels.length
     || labels.some((label) => !Object.hasOwn(values, label)
       || !Number.isFinite(values[label]) || values[label]! < 0 || values[label]! > 1)) {
     throw new Error("Decision probabilities must contain a finite probability for every label.");
@@ -129,7 +137,8 @@ function validatePrediction(row: Prediction, labels: string[]): void {
   const tolerance = 0.00002;
   if (Math.abs(sum - 1) > sumTolerance || !labels.includes(row.prediction)
     || Math.abs(values[row.prediction]! - maximum) > tolerance
-    || !Number.isFinite(row.confidence) || Math.abs(row.confidence - maximum) > tolerance
+    || !Number.isFinite(row.confidence) || row.confidence < 0 || row.confidence > 1
+    || Math.abs(row.confidence - maximum) > tolerance
     || !Number.isFinite(row.latency_ms) || row.latency_ms < 0) {
     throw new Error("Decision prediction must have normalized probabilities, an argmax label, matching confidence and nonnegative latency.");
   }
@@ -404,7 +413,7 @@ export async function runDecisionPipeline(args: {
         modelId: modelDir ? fileUri(modelDir) : model.id,
         labels,
         examples: split.holdout,
-        predictions: await readDecisionPredictions(predictionsPath, evalIds, labels),
+        predictions: validateDecisionPredictions(await readPredictionRows(predictionsPath), evalIds, labels),
         outputPath: reportPath,
         sampleSeed: seed,
         batchSize: hp.eval_batch_size ?? 16,
