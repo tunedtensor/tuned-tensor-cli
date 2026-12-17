@@ -2,10 +2,39 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-17
+
+### Added
+
+- `tt commands --json` lists installed commands and their arguments, flags
+  and results. Use `tt commands describe "pipeline run" --json` for one command.
+- `tt models quantize` exports decision and foundation models to INT8 ONNX
+  and LoRA or full text models to GGUF. Verify the new directory with
+  `tt models verify`. The original run and active model stay unchanged.
+- Adapter training supports optional REINFORCE after supervised fine-tuning
+  on local CUDA. Set `hyperparameters.rl` to enable it. Compare the base,
+  supervised and final results on the same holdout before activation.
+- `tt agent configure --check-tools` can send a synthetic tool request to
+  the selected provider before saving a model.
+
 ### Changed
 
-- The terminal banner and README use the monochrome TT stack. Plain terminals
-  use a four-line ASCII drawing. The command remains `tt`.
+- The shell keeps the TT stack logo and opens directly at the prompt.
+  Use `/system`, `/context` and `/status` for details. Narrow terminals
+  use a single line.
+- Ordinary CLI commands defer loading Pi. Chat models with smaller context
+  windows can load tool groups on demand and page through longer specs.
+- Training, decision prediction and quantization use replaceable backends.
+  Laya and ONNX prediction share the same decision workflow.
+
+### Fixed
+
+- CLI and Pi previews now resolve the same project inputs and settings.
+  Unknown fields and conflicting legacy configuration fail early.
+  Use `tt spec validate` for a document check and `tt validate` for
+  project settings and data readiness.
+- Decision prediction verifies the run identity. Quantization approvals
+  bind the reviewed exporter and format to the operation.
 
 ## [0.31.0] - 2026-12-14
 
