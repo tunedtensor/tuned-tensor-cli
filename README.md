@@ -254,7 +254,8 @@ npm run dev
 npm run typecheck
 npm test
 npm run test:workflows  # Focused product workflow regressions; no model key or GPU
-npm run check           # Typecheck, all tests, and build (the release gate)
+npm run check           # Typecheck, all tests, and build
+npm run test:package    # After building, install and audit the tarball (Linux/macOS)
 ```
 
 The npm package bundles the agent, pipeline contract, and Zod dependency trees

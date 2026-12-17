@@ -34,6 +34,7 @@ All standard dev commands are in `package.json` scripts and documented in `READM
 - `npm run test:workflows` — focused conversation and model lifecycle contracts
 - `npm run test:windows` — CLI and portable runtime tests on native Windows
 - `npm run check` — typecheck, all tests, and build
+- `npm run test:package` — test the built tarball on Linux/macOS. Add `-- --upgrade` to check reinstall in an isolated prefix.
 - `npm run eval:agent -- --help` — opt-in real model evaluation; see `docs/testing.md`
 
 ### Running the CLI locally
