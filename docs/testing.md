@@ -17,6 +17,16 @@ npm run test:workflows # Focused workflow contracts
 npm run check          # Typecheck, all tests, and build
 ```
 
+Each Python suite uses its own frozen uv environment. Run `npm run test:adapter`,
+`npm run test:foundation` or `npm run test:decision` to test one engine.
+The Nemotron template tests require the pinned tokenizer snapshot in the local
+Hugging Face cache and skip when it is absent.
+
+When replacing a worker, update its local imports in
+[`worker-fingerprint.ts`](../src/local-runtime/worker-fingerprint.ts).
+The adapter workflow test changes the evaluator source in a temporary copy
+and checks that predictions refresh while verified training stays reusable.
+
 `test:workflows` is a subset of `test:cli`, so `npm test` already includes it.
 The existing PR and npm publishing workflows run typecheck, `npm test`, and
 build; no separate opt-in CI job is needed to enforce the new tests. CI also
@@ -108,6 +118,34 @@ allowed argument types and effects in `src/agent-command-action.ts`.
 Discovery alone grants no execution permission. Run
 `npx vitest run src/__tests__/agent-command-action.test.ts` to exercise
 policy coverage, stale approvals, rejection, replay and continuation.
+
+## Adding a decision prediction backend
+
+A backend is reviewed TypeScript registered when the CLI is built. Project
+files cannot load code or name commands. To add an implementation for
+`tt models predict`, follow the [keyword example](../src/__tests__/fixtures/keyword-backend.ts)
+and the [shared contract](../src/local-runtime/decision-prediction.ts).
+
+1. Give the backend a unique ID. Use `matches` to recognize its files by
+   name and `open` to validate the artifact and return its question and predictor.
+   Reject missing, corrupt or incompatible model files before reading user inputs.
+2. Implement `predict` for batches of opaque IDs and text. Return one row per
+   ID with a label, complete probability distribution, confidence and latency
+   in milliseconds. TT validates these results, restores input order and applies
+   the user's confidence and fallback settings.
+3. Add the implementation to `decisionBackends` in
+   [decision-inference.ts](../src/local-runtime/decision-inference.ts) and add a
+   fixture to [the contract tests](../src/__tests__/decision-prediction.test.ts).
+   Test a real artifact with the packaged CLI before shipping.
+
+The contract suite registers an in-process keyword predictor alongside Laya
+and ONNX in an isolated registry. It runs the same policy tests for all three.
+The keyword predictor is excluded from production. Export and benchmarking
+remain separate operations.
+
+```sh
+npx vitest run src/__tests__/decision-prediction.test.ts
+```
 
 ## Real agent evaluation
 

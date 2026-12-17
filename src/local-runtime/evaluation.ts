@@ -1,6 +1,8 @@
 import { runGpuProcess, gpuBaseModelPath, type GpuFile } from "./gpu-executor.js";
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { workerFingerprint } from "./worker-fingerprint.js";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import {
   evalReportSchema,
@@ -23,7 +25,7 @@ import {
   hardenExistingLocalStore,
   writePrivateJsonAtomic,
 } from "./store.js";
-import { localRuntimePackageRoot } from "./package-root.js";
+import { packageVersion } from "./package-root.js";
 import { localModelArtifactPath } from "./model-registry.js";
 import {
   minimalMachineLearningEnvironment,
@@ -255,7 +257,7 @@ function fileUriToPath(value?: string): string | undefined {
   return value.startsWith("file://") ? localModelArtifactPath(value) : value;
 }
 
-export const INFERENCE_PROTOCOL_VERSION = 2;
+export const INFERENCE_PROTOCOL_VERSION = 3;
 
 interface InferenceProgress {
   phase: string;
@@ -283,21 +285,24 @@ function parseInferenceProgress(line: string, total: number): InferenceProgress 
 }
 
 interface BatchInferenceResult {
-  model_id?: string;
-  base_model?: string;
-  adapter_path?: string;
-  generation_config?: Record<string, unknown>;
+  generation_config: Record<string, unknown>;
   results: Array<{ id: string; actual: string; latency_ms: number }>;
 }
 
-function parseBatchInferenceResult(
+function parseBatchPredictions(
   value: unknown,
   expectedIds: string[],
-): BatchInferenceResult {
+  identity: Record<string, unknown>,
+): BatchInferenceResult["results"] {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Transformers inference output must be a JSON object");
   }
   const output = value as Record<string, unknown>;
+  for (const [field, expectedValue] of Object.entries(identity)) {
+    if (!isDeepStrictEqual(output[field], expectedValue)) {
+      throw new Error(`Transformers inference response identity mismatch for ${field}. Refusing to score predictions.`);
+    }
+  }
   if (!Array.isArray(output.results) || output.results.length !== expectedIds.length) {
     throw new Error(
       `Transformers inference returned ${Array.isArray(output.results) ? output.results.length : 0} `
@@ -335,22 +340,11 @@ function parseBatchInferenceResult(
       latency_ms: prediction.latency_ms,
     });
   }
-  const optionalString = (key: string) =>
-    typeof output[key] === "string" ? output[key] as string : undefined;
-  return {
-    ...(optionalString("model_id") ? { model_id: optionalString("model_id") } : {}),
-    ...(optionalString("base_model") ? { base_model: optionalString("base_model") } : {}),
-    ...(optionalString("adapter_path") ? { adapter_path: optionalString("adapter_path") } : {}),
-    ...(output.generation_config
-      && typeof output.generation_config === "object"
-      && !Array.isArray(output.generation_config)
-      ? { generation_config: output.generation_config as Record<string, unknown> }
-      : {}),
-    results: expectedIds.map((id) => byId.get(id)!),
-  };
+  return expectedIds.map((id) => byId.get(id)!);
 }
 
 async function runTransformersInference(args: {
+  workerSha256: string;
   kind: "baseline" | "candidate";
   modelId: string;
   baseModelId: string;
@@ -403,9 +397,20 @@ async function runTransformersInference(args: {
   const checkpointKey = baselineInputsAreStable({
     baseModelRevision: args.baseModelRevision, sourceFingerprint: args.sourceFingerprint, config: args.config,
   }) ? createHash("sha256").update(JSON.stringify({
-    payload, package_version: await packageVersion(),
+    payload, package_version: await packageVersion(), worker_sha256: args.workerSha256,
   })).digest("hex") : undefined;
-  await writeFile(inputPath, `${JSON.stringify({ ...payload, checkpoint_key: checkpointKey }, null, 2)}\n`, "utf8");
+  // A fresh request ID identifies this launch, never the reusable checkpoint.
+  const identity = {
+    request_id: randomUUID(),
+    protocol_version: INFERENCE_PROTOCOL_VERSION,
+    provider: "transformers",
+    model_id: payload.model_id,
+    base_model: payload.base_model,
+    base_model_revision: payload.base_model_revision ?? null,
+    adapter_path: payload.adapter_path ?? null,
+    generation_config: payload.generation,
+  };
+  await writeFile(inputPath, `${JSON.stringify({ ...payload, request_id: identity.request_id, checkpoint_key: checkpointKey }, null, 2)}\n`, "utf8");
   await rm(outputPath, { force: true });
   const entrypoint = buildBundledPythonCommand(
     "evaluate.py",
@@ -437,7 +442,12 @@ async function runTransformersInference(args: {
         directory: (await stat(document.adapter_path)).isDirectory() }] : []),
     ];
     return runGpuProcess({ ...processArgs, gpu, runtime: "adapter", files,
-      document: { path: inputPath, value: document, pathKeys: ["model_source", "adapter_path"] } });
+      document: {
+        path: inputPath, value: document, pathKeys: ["model_source", "adapter_path"],
+        onMapped(mapped) {
+          if (typeof mapped.adapter_path === "string") identity.adapter_path = mapped.adapter_path;
+        },
+      } });
   } : runLoggedProcess;
   const started = Date.now();
   const progressState: { latest: InferenceProgress | null } = { latest: null };
@@ -517,9 +527,26 @@ async function runTransformersInference(args: {
       `Transformers inference exited ${result.exitCode}: ${result.stderr.slice(-2000)}\nCheckpoint: ${checkpointPath}. Full log: ${logPath}`,
     );
   }
-  let output: unknown;
   try {
-    output = JSON.parse(await readFile(outputPath, "utf8"));
+    const output = await readInferenceOutput(outputPath);
+    const expectedIds = args.examples.map((_, index) => String(index));
+    return {
+      generation_config: payload.generation,
+      results: parseBatchPredictions(output, expectedIds, identity),
+    };
+  } catch (error) {
+    // The worker saves batches before TT validates its final response. Preserve
+    // rejected evidence outside the retry path. Interrupted jobs still resume.
+    await rename(checkpointPath, `${checkpointPath}.rejected-${identity.request_id}`).catch(cause => {
+      if (cause.code !== "ENOENT") throw cause;
+    });
+    throw error;
+  }
+}
+
+async function readInferenceOutput(outputPath: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(outputPath, "utf8"));
   } catch (error) {
     throw new Error(
       `Transformers inference did not write valid JSON: ${
@@ -527,10 +554,6 @@ async function runTransformersInference(args: {
       }`,
     );
   }
-  return parseBatchInferenceResult(
-    output,
-    args.examples.map((_, index) => String(index)),
-  );
 }
 
 /**
@@ -557,9 +580,14 @@ export function baselineCacheKey(args: {
   evalSampleSeed?: number | null;
   config: LocalRunnerConfig;
   packageVersion: string;
+  workerSha256: string;
+  baseModelId: string;
 }): string {
   return createHash("sha256").update(JSON.stringify({
-    v: 7,
+    v: 8,
+    worker_sha256: args.workerSha256,
+    base_model: args.baseModelId,
+    model_loader: resolveModelLoader(args.baseModelId),
     inference_protocol_version: INFERENCE_PROTOCOL_VERSION,
     package_version: args.packageVersion,
     model_id: args.modelId,
@@ -600,21 +628,6 @@ async function readBaselineCache(config: LocalRunnerConfig, path: string): Promi
   } catch {
     return null;
   }
-}
-
-let cachedPackageVersion: string | null = null;
-
-async function packageVersion(): Promise<string> {
-  if (cachedPackageVersion !== null) return cachedPackageVersion;
-  try {
-    const raw = await readFile(resolve(localRuntimePackageRoot(import.meta.url), "package.json"), "utf8");
-    cachedPackageVersion = String(
-      (JSON.parse(raw) as { version?: unknown }).version ?? "unknown",
-    );
-  } catch {
-    cachedPackageVersion = "unknown";
-  }
-  return cachedPackageVersion;
 }
 
 interface GeneratedEvalResult {
@@ -748,6 +761,7 @@ export async function evaluateExamples(args: {
     ? sampleExamples(args.examples, maxExamples, seed)
     : args.examples;
   const evalSampleSeed = truncated || args.evalSplit === "spec_holdout" ? seed : null;
+  const workerSha256 = await workerFingerprint("adapter/evaluate");
   const cacheEligible = args.kind === "baseline"
     && args.config.evaluation.baselineCache
     && !args.config.dryRun
@@ -758,6 +772,7 @@ export async function evaluateExamples(args: {
     });
   const cacheKey = cacheEligible
     ? baselineCacheKey({
+        workerSha256, baseModelId,
         modelId: args.modelId,
         baseModelRevision,
         sourceFingerprint: args.sourceFingerprint,
@@ -770,9 +785,13 @@ export async function evaluateExamples(args: {
         packageVersion: await packageVersion(),
       })
     : null;
-  if (cacheKey) {
-    const cached = await readBaselineCache(args.config, baselineCachePath(args.config, cacheKey));
-    if (cached) {
+  const cachePath = cacheKey && baselineCachePath(args.config, cacheKey);
+  if (cachePath) {
+    const cached = await readBaselineCache(args.config, cachePath);
+    if (cached?.cache_key === cacheKey && cached.kind === "baseline"
+      && cached.inference_provider === "transformers" && cached.model_id === args.modelId
+      && cached.total === examples.length && cached.results.length === examples.length
+      && cached.results.every((row, i) => row.prompt === examples[i].input && row.expected === examples[i].output)) {
       const report = evalReportSchema.parse({
         ...cached,
         cached: true,
@@ -787,16 +806,14 @@ export async function evaluateExamples(args: {
       await writeJson(args.outputPath, report);
       return report;
     }
-  }
-
-  if (cacheKey) {
     await createLocalStore(baselineStoreRoot(args.config)).ensure();
-    await mkdir(dirname(baselineCachePath(args.config, cacheKey)), { recursive: true, mode: 0o700 });
+    await mkdir(dirname(cachePath), { recursive: true, mode: 0o700 });
     await hardenExistingLocalStore(baselineStoreRoot(args.config));
   }
   const inference = args.config.dryRun
     ? null
     : await runTransformersInference({
+        workerSha256,
         kind: args.kind,
         modelId: args.modelId,
         baseModelId,
@@ -804,7 +821,7 @@ export async function evaluateExamples(args: {
         baseModelRevision,
         adapterPath: args.adapterPath,
         sourceFingerprint: args.sourceFingerprint,
-        ...(cacheKey ? { checkpointPath: `${baselineCachePath(args.config, cacheKey)}.checkpoint.json` } : {}),
+        ...(cachePath ? { checkpointPath: `${cachePath}.checkpoint.json` } : {}),
         examples,
         system: args.system,
         config: args.config,
@@ -831,13 +848,7 @@ export async function evaluateExamples(args: {
     generationConfig: inference?.generation_config,
     logUri: inference ? fileUri(`${args.outputPath}.inference.log`) : undefined,
   });
-  if (cacheKey) {
-    await createLocalStore(baselineStoreRoot(args.config)).ensure();
-    await writePrivateJsonAtomic(
-      baselineCachePath(args.config, cacheKey),
-      { ...report, cache_key: cacheKey },
-    );
-  }
+  if (cachePath) await writePrivateJsonAtomic(cachePath, { ...report, cache_key: cacheKey });
   return report;
 }
 
@@ -849,15 +860,20 @@ export function compareEvalReports(baseline: EvalReport, candidate: EvalReport) 
     old_score: number;
     new_score: number;
   }> = [];
-  const count = Math.min(baseline.results.length, candidate.results.length);
-  for (let index = 0; index < count; index += 1) {
-    const oldScore = baseline.results[index]?.score ?? 0;
-    const result = candidate.results[index];
-    const newScore = result?.score ?? 0;
+  if (baseline.results.length !== candidate.results.length) {
+    throw new Error("Cannot compare evaluations with different row counts.");
+  }
+  for (const [index, before] of baseline.results.entries()) {
+    const after = candidate.results[index]!;
+    if (before.prompt !== after.prompt || before.expected !== after.expected) {
+      throw new Error(`Evaluation row ${index} has a different prompt or reference answer.`);
+    }
+    const oldScore = before.score;
+    const newScore = after.score;
     if (newScore < oldScore) {
       regressions += 1;
       regressedExamples.push({
-        prompt: baseline.results[index]?.prompt ?? "",
+        prompt: before.prompt,
         old_score: oldScore,
         new_score: newScore,
       });

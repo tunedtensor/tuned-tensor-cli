@@ -1,16 +1,17 @@
-import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256File } from "./audit.js";
-import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema, type LocalDecisionSpecFile } from "./contracts.js";
-import { canonicalLabel, decisionQuestion, defaultDecisionSpawn, readDecisionPredictions, splitDecisionExamples } from "./decision-runner.js";
-import { resolveDecisionModel } from "./decision-models.js";
+import { sha256File, sha256Path } from "./audit.js";
+import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema } from "./contracts.js";
+import {
+  canonicalLabel, decisionQuestion, defaultDecisionSpawn, readPredictionRows, splitDecisionExamples,
+  validateDecisionPredictions,
+} from "./decision-runner.js";
 import { classificationMetrics, latencyMetrics } from "./decision-metrics.js";
 import { deriveSampleSeed } from "./evaluation.js";
-import { predictionRows, type TextSource } from "./dataset-preparation.js";
+import { createDecisionPredictor, type DecisionBackend, type PredictionRequest } from "./decision-prediction.js";
 
 async function privately<T>(work: (dir: string) => Promise<T>) {
   const dir = await mkdtemp(join(tmpdir(), "tt-decision-"));
@@ -26,7 +27,15 @@ const stepsSchema = z.array(z.object({
 
 export async function loadCheckpoint(run: string) {
   const workflow = JSON.parse(await readFile(join(run, "resolved-workflow.json"), "utf8"));
+  if (workflow.spec?.engine !== "decision") {
+    const hint = workflow.spec?.engine === "foundation"
+      ? "For foundation export use the step's output directory and --tokenizer."
+      : "For adapter export use the training/model directory.";
+    throw new Error("Expected a decision run. " + hint);
+  }
   const spec = localDecisionSpecFileSchema.parse(workflow.spec);
+  const base = z.object({ id: z.literal(spec.base_model), revision: z.string().regex(/^[a-f0-9]{40}$/i) })
+    .optional().parse(workflow.model);
   const question = decisionQuestion(spec);
   const labels = decisionLabels(question);
   if (!isDeepStrictEqual(question, workflow.question) || !isDeepStrictEqual(labels, decisionLabels(workflow.question))) {
@@ -36,11 +45,11 @@ export async function loadCheckpoint(run: string) {
   const training = steps.filter(step => step.uses === "train");
   if (training.length !== 1) throw new Error("Expected one training step in the decision run.");
   const train = training[0]!.id;
-  return { spec, labels, question, steps, train, checkpoint: join(run, train, "model") };
+  return { spec, base, labels, question, steps, train, checkpoint: join(run, train, "model") };
 }
 
 export async function loadDecisionRun(run: string) {
-  const { spec, labels, question, steps, train, checkpoint } = await loadCheckpoint(run);
+  const { spec, base, labels, question, steps, train, checkpoint } = await loadCheckpoint(run);
   const candidates = steps.filter(step => step.uses === "evaluate" && typeof step.with?.model === "object" &&
     step.with.model.from === train + ".model");
   if (candidates.length !== 1) throw new Error("Expected one evaluation of the trained checkpoint.");
@@ -53,68 +62,87 @@ export async function loadDecisionRun(run: string) {
       rows.some((row, i) => report.results[i].prompt !== row.input || report.results[i].expected !== row.output ||
         !labels.includes(report.results[i].actual))) throw new Error("Candidate report does not match the frozen holdout.");
   const tuned: string[] = report.results.map((row: { actual: string }) => row.actual);
-  return { spec, checkpoint, question, labels, rows, tuned, performance: report.decision_metrics?.performance };
+  // Older runs have no digest. Keep them readable without claiming verification.
+  const checkpointVerified = report.checkpoint_sha256 !== undefined;
+  if (checkpointVerified && report.checkpoint_sha256 !== await sha256Path(checkpoint)) {
+    throw new Error("The decision checkpoint has changed since candidate evaluation.");
+  }
+  return { spec, base, checkpoint, checkpointVerified, question, labels, rows, tuned,
+    performance: report.decision_metrics?.performance };
 }
 
-interface InputRow { id: string; input: string }
+type Question = ReturnType<typeof decisionQuestion>;
+type LayaTarget = { model: string; revision?: string; device: string };
 
-async function infer(checkpoint: string, spec: LocalDecisionSpecFile, rows: InputRow[], batchSize: number, base = false) {
+/** Both bundled workers use private JSONL files. Other backends need no Python or filesystem protocol. */
+async function runPythonPrediction(question: Question, request: PredictionRequest, worker: {
+  entrypoint: "evaluate.py" | "quantize.py";
+  stepId: string;
+  config: Record<string, unknown>;
+  collectTimings?: boolean;
+  failureMessage?: string;
+}) {
   return privately(async dir => {
-    const model = resolveDecisionModel(spec.base_model);
     const inputs = join(dir, "inputs.jsonl");
     const output = join(dir, "predictions.jsonl");
     const metrics = join(dir, "metrics.json");
     const configPath = join(dir, "config.json");
-    // Never forward group IDs or expected labels to inference.
-    await writeFile(inputs, rows.map(({ id, input }) => JSON.stringify({ id, input })).join("\n") + "\n", { mode: 0o600 });
+    // Benchmark and export rows may also carry group IDs and expected answers.
+    const lines = request.rows.map(({ id, input }) => JSON.stringify({ id, input }));
+    await writeFile(inputs, lines.join("\n") + "\n", { mode: 0o600 });
     await writeFile(configPath, JSON.stringify({
-      ...(base ? { model: model.id, revision: model.revision } : { model: checkpoint }),
-      question: decisionQuestion(spec), device: spec.hyperparameters?.device ?? "auto",
-      batch_size: batchSize, cache_casts: true, inputs_path: inputs, output_path: output, metrics_path: metrics,
+      ...worker.config, question, batch_size: request.batchSize, inputs_path: inputs, output_path: output,
+      metrics_path: worker.collectTimings ? metrics : undefined,
     }), { mode: 0o600 });
     try {
-      await defaultDecisionSpawn({ entrypoint: "evaluate.py", configPath, logPath: join(dir, "step.log"), stepId: "predict" });
-    } catch {
-      throw new Error("Local inference failed. Check the checkpoint, decision runtime, device and batch size.");
+      await defaultDecisionSpawn({
+        entrypoint: worker.entrypoint, stepId: worker.stepId, configPath, logPath: join(dir, "step.log"),
+      });
+    } catch (error) {
+      if (worker.failureMessage) throw new Error(worker.failureMessage);
+      throw error;
     }
-    const predictions = await readDecisionPredictions(output, rows.map(row => row.id), decisionLabels(spec.decision));
-    const { cache_casts, device, load_seconds, warmup_batches, elapsed_seconds } = JSON.parse(await readFile(metrics, "utf8"));
-    return {
-      predictions,
-      performance: { ...latencyMetrics(predictions.map(p => p.latency_ms), batchSize),
-        cache_casts, device, load_seconds, warmup_batches, elapsed_seconds },
-    };
+    const predictions = await readPredictionRows(output);
+    const timings = worker.collectTimings ? JSON.parse(await readFile(metrics, "utf8")) : undefined;
+    return { predictions, timings };
   });
 }
 
-export async function profileDecision(run: string, batchSize: number) {
-  const { spec, checkpoint, labels, rows, tuned } = await loadDecisionRun(run);
-  const profile = async (base: boolean) => {
-    const { predictions, performance } = await infer(checkpoint, spec, rows, batchSize, base);
-    const actual = predictions.map(p => p.prediction);
-    return {
-      ...classificationMetrics(labels, rows.map(row => row.output), actual), performance,
-      ...(!base ? { changed_vs_pipeline: actual.filter((label, i) => label !== tuned[i]).length } : {}),
-    };
-  };
-  return { count: rows.length, baseline: await profile(true), candidate: await profile(false) };
+function predictLaya(target: LayaTarget, question: Question, request: PredictionRequest) {
+  return runPythonPrediction(question, request, {
+    entrypoint: "evaluate.py", stepId: "predict", config: { ...target, cache_casts: true }, collectTimings: true,
+    failureMessage: "Local inference failed. Check the checkpoint, decision runtime, device and batch size.",
+  });
 }
 
-export async function predictDecision(source: TextSource, run: string, batchSize: number, threshold?: number, fallback?: string) {
-  const bundle = !existsSync(join(run, "resolved-workflow.json")) &&
-    (existsSync(join(run, "quantization.json")) || existsSync(join(run, "model.onnx")));
-  const model = bundle ? await loadBundle(run) : await loadCheckpoint(run);
-  const { labels } = model;
-  if (fallback !== undefined && threshold === undefined) throw new Error("--fallback requires --min-confidence.");
-  const alternative = fallback === undefined ? null : canonicalLabel(labels, fallback);
-  const rows = await predictionRows(source);
-  const predictions = model.spec
-    ? (await infer(model.checkpoint, model.spec, rows, batchSize)).predictions
-    : await inferBundle(run, model.question, rows, batchSize);
-  return predictions.map(({ id, prediction, confidence, probabilities }) => ({
-    id, prediction, confidence, probabilities,
-    ...(threshold === undefined ? {} : { decision: confidence < threshold ? alternative : prediction }),
-  }));
+async function predictOnnx(bundle: string, question: Question, request: PredictionRequest, checkpoint?: string) {
+  const { predictions } = await runPythonPrediction(question, request, {
+    entrypoint: "quantize.py", stepId: "onnx", config: { bundle, checkpoint },
+  });
+  return predictions;
+}
+
+export async function profileDecision(run: string, batchSize: number) {
+  const { spec, base, checkpoint, checkpointVerified, question, labels, rows, tuned } = await loadDecisionRun(run);
+  if (!base) throw new Error("The original base model revision is missing. Cannot reproduce this benchmark.");
+  const device = spec.hyperparameters?.device ?? "auto";
+  const profile = async (target: LayaTarget) => {
+    const result = await predictLaya(target, question, { rows, batchSize });
+    const predictions = validateDecisionPredictions(result.predictions, rows.map(row => row.id), labels);
+    const { cache_casts, device, load_seconds, warmup_batches, elapsed_seconds } = result.timings;
+    const actual = predictions.map(p => p.prediction);
+    return {
+      ...classificationMetrics(labels, rows.map(row => row.output), actual),
+      performance: { ...latencyMetrics(predictions.map(p => p.latency_ms), batchSize),
+        cache_casts, device, load_seconds, warmup_batches, elapsed_seconds },
+      ...(!target.revision ? { changed_vs_pipeline: actual.filter((label, i) => label !== tuned[i]).length } : {}),
+    };
+  };
+  return {
+    count: rows.length, base_model_revision: base.revision, checkpoint_verified: checkpointVerified,
+    baseline: await profile({ model: base.id, revision: base.revision, device }),
+    candidate: await profile({ model: checkpoint, device }),
+  };
 }
 
 // Hash fixed paths only. The manifest must never direct reads outside the bundle.
@@ -141,22 +169,33 @@ async function loadBundle(dir: string) {
     throw new Error("Decision bundle contents do not match quantization.json. Restore the complete bundle.");
   }
   const { instructions, ...fields } = JSON.parse(await readFile(join(dir, "question.json"), "utf8"));
-  const question = { ...decisionQuestionSchema.parse(fields), instructions: z.string().parse(instructions) };
-  return { question, labels: decisionLabels(question), spec: undefined };
+  return { ...decisionQuestionSchema.parse(fields), instructions: z.string().parse(instructions) };
 }
 
-/** Keep input texts and predictions out of the portable model directory. */
-export async function inferBundle(bundle: string, question: ReturnType<typeof decisionQuestion>, rows: InputRow[],
-  batchSize: number, checkpoint?: string) {
-  return privately(async dir => {
-    const inputs = join(dir, "inputs.jsonl");
-    const output = join(dir, "predictions.jsonl");
-    const configPath = join(dir, "config.json");
-    await writeFile(inputs, rows.map(({ id, input }) => JSON.stringify({ id, input })).join("\n") + "\n", { mode: 0o600 });
-    await writeFile(configPath, JSON.stringify({
-      checkpoint, bundle, question, batch_size: batchSize, inputs_path: inputs, output_path: output,
-    }), { mode: 0o600 });
-    await defaultDecisionSpawn({ entrypoint: "quantize.py", configPath, logPath: join(dir, "step.log"), stepId: "onnx" });
-    return readDecisionPredictions(output, rows.map(row => row.id), decisionLabels(question));
-  });
+const laya: DecisionBackend = {
+  id: "laya",
+  matches: files => files.has("resolved-workflow.json"),
+  async open(directory) {
+    const { question, checkpoint, spec } = await loadCheckpoint(directory);
+    const target = { model: checkpoint, device: spec.hyperparameters?.device ?? "auto" };
+    return { question, predict: async request => (await predictLaya(target, question, request)).predictions };
+  },
+};
+
+const onnx: DecisionBackend = {
+  id: "onnx-int8",
+  matches: files => files.has("quantization.json") || files.has("model.onnx"),
+  async open(bundle) {
+    const question = await loadBundle(bundle);
+    return { question, predict: request => predictOnnx(bundle, question, request) };
+  },
+};
+
+export const decisionBackends: readonly DecisionBackend[] = [laya, onnx];
+export const predictDecision = createDecisionPredictor(decisionBackends);
+
+/** Only the export path can ask the ONNX worker to create a model. */
+export async function exportDecisionBundle(checkpoint: string, bundle: string, question: Question, request: PredictionRequest) {
+  const predictions = await predictOnnx(bundle, question, request, checkpoint);
+  return validateDecisionPredictions(predictions, request.rows.map(row => row.id), decisionLabels(question));
 }

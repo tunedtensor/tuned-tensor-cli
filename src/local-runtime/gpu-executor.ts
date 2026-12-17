@@ -95,7 +95,12 @@ export async function runGpuProcess(args: ProcessArgs & {
   gpu: AwsGpuConfig;
   runtime: "adapter" | "foundation";
   files: GpuFile[];
-  document?: { path: string; value: Record<string, unknown>; pathKeys: string[] };
+  document?: {
+    path: string;
+    value: Record<string, unknown>;
+    pathKeys: string[];
+    onMapped?: (document: Readonly<Record<string, unknown>>) => void;
+  };
 }): Promise<Awaited<ReturnType<typeof runLoggedProcess>>> {
   if (await args.shouldCancel?.()) throw new ProcessCancelledError();
   await assertSeparateTransferPaths(args.files);
@@ -158,6 +163,7 @@ export async function runGpuProcess(args: ProcessArgs & {
     if (args.document) {
       const value = { ...args.document.value };
       for (const key of args.document.pathKeys) if (typeof value[key] === "string") value[key] = mapPath(value[key]);
+      args.document.onMapped?.(value);
       const path = join(scratch, "document.json");
       await writeFile(path, JSON.stringify(value), { mode: 0o600 });
       await sync(path, mapPath(args.document.path), true);

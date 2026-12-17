@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parseLocalRunInput, validateBehaviorSpec } from "../local-runtime/local-project.js";
 import * as processes from "../local-runtime/process-runner.js";
-import { loadDecisionRun, predictDecision } from "../local-runtime/decision-inference.js";
+import { loadDecisionRun, predictDecision, profileDecision } from "../local-runtime/decision-inference.js";
 import { prepareDataset } from "../local-runtime/dataset-preparation.js";
 import { decisionQuestion, splitDecisionExamples } from "../local-runtime/decision-runner.js";
 import { latencyMetrics } from "../local-runtime/decision-metrics.js";
@@ -316,5 +316,54 @@ it("does not publish failed exports or leave intermediate weights", async () => 
     spy.mockRestore();
     vi.unstubAllEnvs();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ["foundation", /step's output directory and --tokenizer/],
+  ["adapter", /training\/model/],
+] as const)("identifies a %s run before choosing an export format", async (engine, error) => {
+  const root = await mkdtemp(join(tmpdir(), "tt-export-kind-"));
+  try {
+    await mkdir(join(root, "run"));
+    await writeFile(join(root, "run/resolved-workflow.json"), JSON.stringify({ spec: { engine } }));
+    await expect(quantizeModel(join(root, "run"), { output: join(root, "out") })).rejects.toThrow(error);
+    expect(await readdir(root)).toEqual(["run"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("profiles the original decision base revision even after a registry update", async () => {
+  const run = await mkdtemp(join(tmpdir(), "tt-pinned-"));
+  const spec = decisionSpec(rows.map(({ input, output }) => ({ input, output })));
+  const revision = "a".repeat(40);
+  const { holdout } = splitSpecExamples(spec.examples, deriveSampleSeed(spec.name));
+  const models: unknown[] = [];
+  const spy = vi.spyOn(processes, "runLoggedProcess").mockImplementation(async ({ commandArgs }) => {
+    const config = JSON.parse(await readFile(commandArgs.at(-1)!, "utf8"));
+    models.push([config.model, config.revision]);
+    await writeFile(config.output_path, JSON.stringify({
+      id: "eval-0", prediction: "Tech-2", confidence: 0.6, latency_ms: 2,
+      probabilities: { "Tech-2": 0.6, "Billing Team": 0.1, Other: 0.1, VIP: 0.1, Site: 0.1 },
+    }));
+    await writeFile(config.metrics_path, "{}");
+    return { exitCode: 0, stderr: "" };
+  });
+  try {
+    const workflow = { spec, plan, question: decisionQuestion(spec) };
+    const path = join(run, "resolved-workflow.json");
+    await mkdir(join(run, "candidate"));
+    await writeFile(join(run, "candidate/report.json"), JSON.stringify({
+      kind: "candidate", results: holdout.map(row => ({ prompt: row.input, expected: row.output, actual: "Tech-2" })),
+    }));
+    await writeFile(path, JSON.stringify(workflow));
+    await expect(profileDecision(run, 1)).rejects.toThrow(/revision is missing/);
+    await writeFile(path, JSON.stringify({ ...workflow, model: { id: spec.base_model, revision } }));
+    expect(await profileDecision(run, 1)).toMatchObject({ base_model_revision: revision, checkpoint_verified: false });
+    expect(models).toEqual([[spec.base_model, revision], [join(run, "fit", "model"), undefined]]);
+  } finally {
+    spy.mockRestore();
+    await rm(run, { recursive: true, force: true });
   }
 });

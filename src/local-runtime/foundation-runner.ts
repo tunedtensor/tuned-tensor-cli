@@ -1,13 +1,16 @@
 import { runGpuProcess, type AwsGpuConfig, type GpuFile } from "./gpu-executor.js";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { canonicalJson, sha256File, sha256Path } from "./audit.js";
 import { DEFAULT_FOUNDATION_RUNS_DIR } from "../paths.js";
 import type { LocalFoundationSpecFile } from "./contracts.js";
 import { buildSystemMessage } from "./dataset.js";
 import { localPathsOverlap } from "./local-project.js";
-import { assertFoundationSettingsMatch, type ExecutionPlan } from "../pipeline.js";
+import {
+  assertFoundationPlanSupported, assertFoundationSettingsMatch, FOUNDATION_OPERATIONS, type ExecutionPlan,
+} from "../pipeline.js";
+import { workerFingerprint } from "./worker-fingerprint.js";
 import {
   buildFoundationPythonCommand,
   runLoggedProcess,
@@ -78,29 +81,37 @@ function parseRef(value: { from: string }): { stepId: string; kind: string } {
   return { stepId: value.from.slice(0, index), kind: value.from.slice(index + 1) };
 }
 
-async function hashPath(path: string): Promise<string> {
-  const info = await lstat(path);
-  if (info.isSymbolicLink()) {
-    throw new Error(`Foundation artifacts must not contain symbolic links: ${path}`);
-  }
-  const hash = createHash("sha256");
-  if (info.isDirectory()) {
-    for (const name of (await readdir(path)).sort()) {
-      hash.update(name);
-      hash.update(await hashPath(join(path, name)));
+/** Match training/foundation/src/data.py: explicit file or nested text/JSONL files.
+ * Hash names and bytes, so same-size edits and preserved timestamps cannot hide changes. */
+async function corpusFingerprint(root: string): Promise<string> {
+  const digest = createHash("sha256");
+  async function visit(path: string, name: string) {
+    const info = await lstat(path);
+    if (info.isSymbolicLink()) throw new Error(`Foundation corpus must not contain symbolic links: ${path}`);
+    if (info.isDirectory()) {
+      for (const entry of (await readdir(path)).sort()) {
+        await visit(join(path, entry), name ? name + "/" + entry : entry);
+      }
+    } else if (!name || /\.(txt|jsonl)$/i.test(name)) {
+      if (!info.isFile()) throw new Error(`Expected a regular corpus file: ${path}`);
+      digest.update(JSON.stringify([name, await sha256File(path)]));
     }
-    return hash.digest("hex");
   }
-  if (!info.isFile()) {
-    throw new Error(`Foundation artifacts must contain only regular files and directories: ${path}`);
-  }
-  await new Promise<void>((done, reject) => {
-    const stream = createReadStream(path);
-    stream.on("data", (chunk) => hash.update(chunk));
-    stream.on("error", reject);
-    stream.on("end", () => done());
-  });
-  return hash.digest("hex");
+  await visit(root, "");
+  return digest.digest("hex");
+}
+
+async function foundationInputs(spec: LocalFoundationSpecFile, plan: ExecutionPlan) {
+  const used = new Set(plan.steps.map(step => step.uses));
+  const workers = await Promise.all(FOUNDATION_OPERATIONS.filter(op => used.has(op))
+    .map(async op => [op, await workerFingerprint(`foundation/${op}`)] as const));
+  const { corpus_path, validation_path } = spec.foundation;
+  const usesValidation = plan.steps.some(step => step.uses === "evaluate" && (step.with.evaluator ?? "bpb") === "bpb");
+  return {
+    workers: Object.fromEntries(workers),
+    corpus: corpus_path && (used.has("tokenize") || used.has("pretrain")) ? await corpusFingerprint(corpus_path) : null,
+    validation: validation_path && usesValidation ? await corpusFingerprint(validation_path) : null,
+  };
 }
 
 async function makePrivateTree(path: string): Promise<void> {
@@ -162,7 +173,7 @@ async function writePrivateTextAtomic(path: string, content: string): Promise<vo
 }
 
 async function artifactFor(path: string): Promise<FoundationStepArtifact> {
-  return { path, sha256: await hashPath(path) };
+  return { path, sha256: await sha256Path(path) };
 }
 
 async function requireRegularNonemptyFile(path: string, description: string): Promise<void> {
@@ -193,47 +204,6 @@ function stepConfig(step: ExecutionPlan["steps"][number]): Record<string, unknow
   if (step.uses === "train") return {};
   if (step.uses === "tokenize") return { ...(step.with ?? {}) };
   return { ...step.with };
-}
-
-function assertFoundationPlanSupported(
-  spec: LocalFoundationSpecFile,
-  plan: ExecutionPlan,
-): void {
-  const supported = new Set(["tokenize", "pretrain", "finetune", "rl", "evaluate"]);
-  const unsupported = plan.steps.find((step) => !supported.has(step.uses));
-  if (unsupported) {
-    throw new Error(
-      `Foundation runner does not implement ${unsupported.uses} (step ${unsupported.id}).`,
-    );
-  }
-  if (
-    spec.foundation.corpus_path
-    && spec.foundation.validation_path
-    && localPathsOverlap(spec.foundation.corpus_path, spec.foundation.validation_path)
-  ) {
-    throw new Error(
-      "Foundation training and validation paths overlap; use disjoint corpora for held-out evaluation.",
-    );
-  }
-  if (plan.steps.some((step) => step.uses === "rl")) {
-    const invalidReward = spec.examples.findIndex(
-      (example) => !/-?\d+(?:\.\d+)?/.test(example.output.replaceAll(",", "")),
-    );
-    if (invalidReward >= 0) {
-      throw new Error(
-        `Foundation RL requires a numeric expected output for every example; examples[${invalidReward}].output has none.`,
-      );
-    }
-  }
-  for (const step of plan.steps) {
-    if (step.uses !== "pretrain") continue;
-    const processCount = step.with.nprocPerNode ?? spec.foundation.nproc_per_node;
-    if (processCount !== 1) {
-      throw new Error(
-        `Foundation nproc_per_node is ${processCount}; only 1 is supported by the current single-process runtime.`,
-      );
-    }
-  }
 }
 
 export async function defaultFoundationSpawn(args: FoundationStepSpawnArgs): Promise<void> {
@@ -304,22 +274,34 @@ export async function runFoundationPipeline(args: {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  if (!outputExists) {
-    await mkdir(outputDir, { recursive: true, mode: 0o700 });
-  }
+  const inputs = await foundationInputs(args.spec, args.plan);
+  if (!outputExists) await mkdir(outputDir, { recursive: true, mode: 0o700 });
   await makePrivateTree(outputDir);
   const workflowPath = join(outputDir, "resolved-workflow.json");
-  const workflow = { spec: args.spec, plan: args.plan };
-  if (outputExists) {
-    const previous = await readFile(workflowPath, "utf8").catch((error) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (previous && JSON.stringify(JSON.parse(previous)) !== JSON.stringify(workflow)) {
+  const workflow = { spec: args.spec, plan: args.plan, inputs };
+  if (outputExists && (await readdir(outputDir)).length) {
+    const previous = await readRequiredJsonObject(workflowPath, "Foundation resume record");
+    const recorded = previous.inputs as Partial<typeof inputs> | undefined;
+    if (!recorded) {
+      throw new Error("This run lacks input and worker fingerprints. Use its original TT version or a new run directory.");
+    }
+    for (const key of ["corpus", "validation"] as const) {
+      if (recorded[key] !== inputs[key]) {
+        throw new Error(`Foundation ${key} data changed. Use a new run directory.`);
+      }
+    }
+    for (const [operation, hash] of Object.entries(inputs.workers)) {
+      if (recorded.workers?.[operation] !== hash) {
+        throw new Error(`Foundation ${operation} worker changed. Use a new run directory.`);
+      }
+    }
+    if (canonicalJson(previous) !== canonicalJson(workflow)) {
       throw new Error("Foundation workflow configuration changed; resume requires the original resolved workflow.");
     }
+  } else {
+    // Record before launch so an interrupted pretrain gets the same checks as a completed one.
+    await writePrivateTextAtomic(workflowPath, `${JSON.stringify(workflow, null, 2)}\n`);
   }
-  await writePrivateTextAtomic(workflowPath, `${JSON.stringify(workflow, null, 2)}\n`);
   const spawnStep = args.spawnStep ?? defaultFoundationSpawn;
   const produced = new Map<string, ProducedArtifacts>();
   const steps: FoundationStepResult[] = [];
@@ -520,8 +502,8 @@ export async function runFoundationPipeline(args: {
     }
     const completion = {
       version: 1,
-      config_sha256: await hashPath(configPath),
-      metrics_sha256: await hashPath(metricsPath),
+      config_sha256: await sha256Path(configPath),
+      metrics_sha256: await sha256Path(metricsPath),
       artifacts,
     };
     if (completedStep) {

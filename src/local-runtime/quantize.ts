@@ -2,7 +2,7 @@ import { sha256File } from "./audit.js";
 import { existsSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { decisionSupportHashes, inferBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
+import { decisionSupportHashes, exportDecisionBundle, loadCheckpoint, loadDecisionRun } from "./decision-inference.js";
 import { classificationMetrics } from "./decision-metrics.js";
 import { offlineExportEnvironment } from "./huggingface-cache.js";
 import {
@@ -25,13 +25,14 @@ async function requireAbsent(path: string) {
   if (info) throw new Error("Choose a new --output directory. Refusing to overwrite " + path);
 }
 
-async function decision(run: string, bundle: string, check: boolean) {
-  const data = check ? await loadDecisionRun(run) : await loadCheckpoint(run);
+type DecisionSource = Awaited<ReturnType<typeof loadCheckpoint | typeof loadDecisionRun>>;
+
+async function decision(data: DecisionSource, bundle: string) {
   const { question, checkpoint, labels } = data;
   const sourceBytes = (await stat(join(checkpoint, "model.safetensors"))).size;
   await writeFile(join(bundle, "question.json"), JSON.stringify(question, null, 2) + "\n", { mode: 0o600 });
   const rows = "rows" in data ? data.rows : [{ id: "probe", input: "Hello" }];
-  const predictions = await inferBundle(bundle, question, rows, 8, checkpoint);
+  const predictions = await exportDecisionBundle(checkpoint, bundle, question, { rows, batchSize: 8 });
   const details = { source_bytes: sourceBytes, support_sha256: await decisionSupportHashes(bundle) };
   if (!("rows" in data)) return details;
   const expected = data.rows.map(row => row.output);
@@ -43,6 +44,7 @@ async function decision(run: string, bundle: string, check: boolean) {
   return {
     ...details,
     holdout: {
+      checkpoint_verified: data.checkpointVerified,
       count: expected.length, original: metrics(data.tuned), quantized: metrics(actual),
       changed: actual.filter((label, i) => label !== data.tuned[i]).length,
     },
@@ -84,15 +86,18 @@ export async function quantizeModel(input: string, opts: Options) {
     const path = relative(dir, output);
     if (!isAbsolute(path) && !path.startsWith(".." + sep)) throw new Error("Choose an output outside the source directories.");
   }
-  const isDecision = existsSync(join(source, "resolved-workflow.json"));
+  // All three engines save a workflow. Validate the engine before selecting an exporter.
+  const decisionRun = existsSync(join(source, "resolved-workflow.json"))
+    ? await (opts.checkHoldout ? loadDecisionRun(source) : loadCheckpoint(source))
+    : undefined;
   const config = join(source, "config.json");
   const isAdapter = existsSync(join(source, "adapter_config.json"));
-  const metadata = !isDecision && !isAdapter && existsSync(config) ? JSON.parse(await readFile(config, "utf8")) : null;
+  const metadata = !decisionRun && !isAdapter && existsSync(config) ? JSON.parse(await readFile(config, "utf8")) : null;
   const foundationConfig = ["depth", "width", "heads", "vocab_size", "sequence_length"]
     .every(key => Number.isInteger(metadata?.[key]));
-  const kind = isDecision ? "decision" : foundationConfig ? "foundation" : "gguf";
+  const kind = decisionRun ? "decision" : foundationConfig ? "foundation" : "gguf";
   const format = opts.format?.toLowerCase() ?? (kind !== "gguf" ? "onnx-int8" : "q4_k_m");
-  if (isDecision) {
+  if (decisionRun) {
     if (format !== "onnx-int8" || opts.base || opts.tokenizer) throw new Error("Decision runs use onnx-int8 without --base or --tokenizer.");
   } else if (foundationConfig) {
     if (!opts.tokenizer) throw new Error("Supply the foundation model's training tokenizer with --tokenizer.");
@@ -112,7 +117,7 @@ export async function quantizeModel(input: string, opts: Options) {
   try {
     const bundle = join(stage, "bundle");
     await mkdir(bundle, { mode: 0o700 });
-    const details = isDecision ? await decision(source, bundle, !!opts.checkHoldout)
+    const details = decisionRun ? await decision(decisionRun, bundle)
       : opts.tokenizer ? await foundation(source, bundle, opts.tokenizer)
       : await gguf(source, bundle, format, opts);
     const file = kind === "gguf" ? "model.gguf" : "model.onnx";

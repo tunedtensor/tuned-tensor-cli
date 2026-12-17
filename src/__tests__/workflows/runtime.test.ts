@@ -1,3 +1,4 @@
+import * as runtime from "../../local-runtime/package-root.js";
 import { createTunedTensorTools } from "../../agent-tools.js";
 import { approvePreparedAction } from "../../agent-approval.js";
 import type { AgentAction } from "../../agent-client.js";
@@ -6,7 +7,7 @@ import { createProgram } from "../../cli.js";
 import { setJsonMode } from "../../output.js";
 import { applySpecUpdate, inspectLocalSpec, prepareSpecUpdate } from "../../spec-workspace.js";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -120,7 +121,7 @@ beforeEach(async () => {
     const inputPath = args.commandArgs[args.commandArgs.indexOf("--input") + 1]!;
     const outputPath = args.commandArgs[args.commandArgs.indexOf("--output") + 1]!;
     const input = await json(inputPath);
-    expect(input.protocol_version).toBe(2);
+    expect(input.protocol_version).toBe(3);
     expect(input.adapter_path).toBe(input.kind === "candidate" ? trainedModelDir : undefined);
     const results = input.examples.map((example: { id: string; input: string }) => {
       // The inference boundary receives prompts, never held-out answers.
@@ -130,7 +131,11 @@ beforeEach(async () => {
       const wrong = general ? regressGeneral && input.kind === "candidate" : regressTask ? input.kind === "candidate" : input.kind === "baseline";
       return { id: example.id, actual: wrong ? "incorrect" : answers.get(example.input), latency_ms: 2 };
     });
-    await writeFile(outputPath, JSON.stringify({ results }));
+    await writeFile(outputPath, JSON.stringify({
+      request_id: input.request_id, provider: "transformers", protocol_version: input.protocol_version,
+      model_id: input.model_id, base_model: input.base_model, base_model_revision: input.base_model_revision,
+      adapter_path: input.adapter_path ?? null, generation_config: input.generation, results,
+    }));
     return { exitCode: 0, stderr: "" };
   });
 });
@@ -216,12 +221,42 @@ describe("local adapter workflow contract", () => {
     // A repeated request should pay for neither training nor inference again.
     expect(vi.mocked(runLoggedProcess).mock.calls.filter(([args]) => args.stage === "training")).toHaveLength(1);
     expect(runLoggedProcess).toHaveBeenCalledTimes(5);
+    config.evaluation.timeoutMs *= 2;
     const repeated = await runLocalFineTune({ request: input, config });
     expect(repeated.report.candidate).toEqual(result.report.candidate);
     expect(runLoggedProcess).toHaveBeenCalledTimes(5);
     expect(await store.listModels()).toHaveLength(1);
     expect(cliJson("models", "rollback")).toMatchObject({ active: "base" });
     expect((await getActiveModel(store)).model).toBeNull();
+  }, 20_000);
+
+  it("a replacement evaluator invalidates both prediction caches without retraining", async () => {
+    const { config } = await setup();
+    const input = request();
+    // Edit an isolated copy of the bundled worker without bumping the CLI version.
+    const pkg = fileURLToPath(new URL("../../../", import.meta.url));
+    const adapter = "training/adapter";
+    for (const file of ["package.json", adapter + "/pyproject.toml", adapter + "/uv.lock", adapter + "/src"]) {
+      await cp(join(pkg, file), join(root, file), { recursive: true });
+    }
+    vi.spyOn(runtime, "localRuntimePackageRoot").mockReturnValue(root);
+    const original = await runLocalFineTune({ request: input, config });
+    const checkpointKeys = () => Promise.all(vi.mocked(runLoggedProcess).mock.calls
+      .filter(([args]) => args.stage.startsWith("evaluating_"))
+      .map(async ([args]) => (await json(args.commandArgs[args.commandArgs.indexOf("--input") + 1]!)).checkpoint_key));
+    const previous = await checkpointKeys();
+    expect(previous).toHaveLength(4);
+    expect(previous.every(Boolean)).toBe(true);
+    await writeFile(join(root, adapter, "src/evaluate.py"), "# replacement evaluator");
+    vi.mocked(runLoggedProcess).mockClear();
+    regressTask = true;
+    const replacement = await runLocalFineTune({ request: input, config });
+    expect(replacement.report.candidate.avg_score).toBeLessThan(original.report.candidate.avg_score);
+    expect(replacement.report.baseline.cached).not.toBe(true);
+    expect(runLoggedProcess).toHaveBeenCalledTimes(4);
+    const current = await checkpointKeys();
+    expect(current).toHaveLength(4);
+    expect(current.every(key => key && !previous.includes(key))).toBe(true);
   }, 20_000);
 
   it("keeps the approved serving target when a better task score hides general regression", async () => {

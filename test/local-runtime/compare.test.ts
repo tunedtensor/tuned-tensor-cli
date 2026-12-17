@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { compareEvalReports } from "../../src/local-runtime/evaluation.js";
 import { compareRuns } from "../../src/local-runtime/compare.js";
 import type { EvalExampleResult, EvalReport, RunReport } from "../../src/local-runtime/contracts.js";
 
@@ -148,4 +149,57 @@ test("compareRuns returns null shared metrics when evaluation sets do not overla
   assert.equal(comparison.shared.candidate_avg_score_delta, null);
   assert.equal(comparison.shared.candidate_avg_token_f1_delta, null);
   assert.equal(comparison.b_only.examples, 1);
+});
+
+test("compareRuns excludes changed references, duplicate prompts and missing rows from paired scores", () => {
+  function run(id: string, rows: EvalExampleResult[]) {
+    return runReport(id, evalReport("baseline", rows), evalReport("candidate", rows));
+  }
+  const a = run("a", [result("changed", 0, "no", "yes"), result("duplicate", 0), result("duplicate", 1), result("gone", 0)]);
+  const b = run("b", [result("changed", 1, "yes", "yes"), result("duplicate", 1), result("new", 1)]);
+  const comparison = compareRuns(a, b);
+  assert.equal(comparison.shared.examples, 0);
+  assert.equal(comparison.shared.candidate_avg_score_delta, null);
+  assert.equal(comparison.shared.candidate_avg_token_f1_delta, null);
+  assert.equal(comparison.b_only.examples, 1);
+  assert.match(comparison.notes.join(" "), /reference/);
+  assert.match(comparison.notes.join(" "), /duplicate/i);
+  assert.match(comparison.notes.join(" "), /run_a only/);
+});
+
+test("compareRuns blocks comparisons across scoring rules and keeps valid pairs in mixed sets", () => {
+  const rows = [result("stable", 1), result("changed", 0)];
+  const other = [result("changed", 1, "different"), result("stable", 1)];
+  const a = runReport("a", evalReport("baseline", rows), evalReport("candidate", rows));
+  const b = runReport("b", evalReport("baseline", other), evalReport("candidate", other));
+  assert.equal(compareRuns(a, b).shared.examples, 1);
+  b.candidate.scoring_method = b.candidate.scoring_mode = "json_fields";
+  assert.equal(compareRuns(a, b).shared.candidate_avg_score_delta, null);
+  assert.match(compareRuns(a, b).notes.join(" "), /scoring/);
+});
+
+test("compareRuns requires matching JSON fields and real inference", () => {
+  const rows = [result("same", 1)];
+  const jsonRun = (fields: string[]) => runReport("json", evalReport("baseline", rows), {
+    ...evalReport("candidate", rows), scoring_method: "json_fields", scoring_mode: "json_fields",
+    json_field_metrics: {
+      fields, valid_json_count: 1, valid_json_rate: 1, schema_match_count: 1, schema_match_rate: 1,
+      all_fields_match_count: 1, all_fields_match_rate: 1, field_accuracy: {},
+    },
+  });
+  const a = jsonRun(["a", "b"]);
+  const b = jsonRun(["b", "a"]);
+  assert.equal(compareRuns(a, b).shared.examples, 1);
+  assert.equal(compareRuns(a, jsonRun(["a"])).shared.examples, 0);
+  b.candidate.inference_provider = "none";
+  assert.equal(compareRuns(a, b).shared.examples, 0);
+});
+
+test("within a run, comparison requires the complete original row order and references", () => {
+  const rows = [result("a", 0), result("b", 1)];
+  const compare = (other: EvalExampleResult[]) =>
+    compareEvalReports(evalReport("baseline", rows), evalReport("candidate", other));
+  assert.throws(() => compare(rows.slice(1)), /row counts/);
+  assert.throws(() => compare([...rows].reverse()), /prompt/);
+  assert.throws(() => compare([result("a", 1, "changed"), rows[1]!]), /reference/);
 });

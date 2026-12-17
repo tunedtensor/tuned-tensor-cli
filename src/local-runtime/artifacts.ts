@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { sha256File } from "./audit.js";
+import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -313,12 +314,6 @@ async function listArtifactFiles(root: string, current = root): Promise<string[]
     if (metadata?.isFile()) files.push(relativePath);
   }
   return files.sort();
-}
-
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
 }
 
 async function describeArtifactFile(root: string, path: string): Promise<ArtifactManifestFile> {

@@ -113,9 +113,12 @@ def resolve_checkpoint_dir(model: str, revision: str | None) -> Path:
         return local
     if local.is_absolute() or model.startswith(("./", "../")):
         raise FileNotFoundError(f"Decision checkpoint directory not found: {model}")
-    from huggingface_hub import snapshot_download
+    from huggingface_hub import is_offline_mode, snapshot_download
 
-    return Path(snapshot_download(model, revision=revision, allow_patterns=list(CHECKPOINT_FILES)))
+    # A pinned revision can still trigger a remote tree listing unless explicitly local.
+    return Path(snapshot_download(
+        model, revision=revision, allow_patterns=list(CHECKPOINT_FILES), local_files_only=is_offline_mode(),
+    ))
 
 
 def load_agent(model: str, revision: str | None, device: torch.device):

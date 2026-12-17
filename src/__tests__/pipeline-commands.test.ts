@@ -1,3 +1,5 @@
+import { prepareLocalPipelineAction } from "../local-pipeline-action.js";
+import { pipelineFromFoundationHyperparameters } from "../pipeline.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -78,6 +80,36 @@ describe("pipeline commands", () => {
           { id: "compare", uses: "compare", target: "local" },
         ],
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects unsupported foundation steps in a spec-backed plan and preview before dispatch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "tt-preview-"));
+    const path = join(dir, "tunedtensor.json");
+    const spec = JSON.parse(readFileSync("examples/single-spec/foundation/tunedtensor.json", "utf8"));
+    spec.pipeline = pipelineFromFoundationHyperparameters(spec.name, spec.foundation);
+    spec.pipeline.steps.push({
+      id: "compare", uses: "compare", target: "local",
+      with: { before: { from: "bpb.report" }, after: { from: "chat.report" } },
+    });
+    writeFileSync(path, JSON.stringify(spec));
+    const execute = vi.spyOn(foundationRunner, "runFoundationPipeline");
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      await expect(prepareLocalPipelineAction({ workspaceRoot: dir, dryRun: true }))
+        .rejects.toThrow(/does not implement compare/);
+      for (const command of [["run", "--dry-run"], ["plan"], ["validate"]]) {
+        await expect(createProgram("test").exitOverride().parseAsync([
+          "node", "tt", "pipeline", ...command, "--spec", path,
+        ])).rejects.toThrow(/does not implement compare/);
+      }
+      await createProgram("test").parseAsync([
+        "node", "tt", "--json", "pipeline", "run", "--dry-run", "--skip", "compare", "--spec", path,
+      ]);
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).steps).toHaveLength(6);
+      expect(execute).not.toHaveBeenCalled();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

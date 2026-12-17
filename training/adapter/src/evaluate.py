@@ -370,8 +370,8 @@ def main() -> None:
     args = parser.parse_args()
 
     payload = load_json(Path(args.input))
-    if payload.get("protocol_version") != 2:
-        raise ValueError("Unsupported inference protocol; expected protocol_version 2")
+    if payload.get("protocol_version") != 3:
+        raise ValueError("Unsupported inference protocol; expected protocol_version 3")
     model_loader = str(payload.get("model_loader") or "causal_lm")
     if model_loader not in ("causal_lm", "image_text_to_text"):
         raise ValueError(
@@ -388,6 +388,9 @@ def main() -> None:
         results = evaluate_batches(payload, adapter_path, checkpoint, model_loader)
 
     output = {
+        "protocol_version": 3,
+        "request_id": payload["request_id"],
+        "base_model_revision": payload.get("base_model_revision"),
         "provider": "transformers",
         "model_id": payload.get("model_id"),
         "base_model": payload.get("base_model"),

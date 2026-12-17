@@ -13,6 +13,12 @@ and `sampleSeed` select an explicit smoke sample. Matching interrupted
 baselines automatically continue on retry with the default baseline cache.
 See [evaluation settings and recovery](local-runtime/architecture.md#evaluation).
 
+Use `tt runs compare <run-id-a> <run-id-b>` to compare adapter runs.
+The shared scores use only prompts that occur once on each side with the
+same expected answer and compatible scoring rules. Review `notes` for
+missing rows, duplicates, changed answers or incompatible scoring.
+When no valid pairs remain, the shared deltas are `null`.
+
 Every run report has a `provenance` block recording what produced it:
 
 - TT, Node and platform versions, and the digest of the locked Python runtime;

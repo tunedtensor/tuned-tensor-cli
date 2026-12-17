@@ -37,6 +37,20 @@ it.each([false, true])("adapter training preserves local artifacts and dryRun=%s
   expect(runGpuProcess).toHaveBeenCalledTimes(dryRun ? 0 : 1);
 });
 
+async function respondToInference(args: Parameters<typeof runGpuProcess>[0]) {
+  const output = args.files.find((file) => file.direction === "output")!;
+  const input = args.document!.value;
+  const adapter = input.adapter_path ? "/tmp/remote/adapter" : null;
+  args.document!.onMapped?.({ ...input, adapter_path: adapter });
+  await writeFile(output.path, JSON.stringify({
+    protocol_version: INFERENCE_PROTOCOL_VERSION, provider: "transformers", request_id: input.request_id,
+    model_id: input.model_id, base_model: input.base_model, base_model_revision: input.base_model_revision,
+    adapter_path: adapter, generation_config: input.generation,
+    results: [{ id: "0", actual: "greeting", latency_ms: 10 }],
+  }));
+  return { exitCode: 0, stderr: "" };
+}
+
 it("runs inference remotely but scores predictions locally", async () => {
   const config = localRunnerConfigSchema.parse({ artifactRoot: root, gpu, evaluation: { baselineCache: false } });
   const messages: string[] = [];
@@ -44,9 +58,7 @@ it("runs inference remotely but scores predictions locally", async () => {
     const checkpoint = args.commandArgs[args.commandArgs.indexOf("--checkpoint") + 1];
     expect(args.files).toContainEqual({ path: checkpoint, direction: "both" });
     args.onLine?.('@@tt-evaluation {"phase":"generating","completed":1,"total":1,"batch_size":4,"elapsed_seconds":1,"eta_seconds":0}', "stdout");
-    const output = args.files.find((file) => file.direction === "output")!;
-    await writeFile(output.path, JSON.stringify({ protocol_version: INFERENCE_PROTOCOL_VERSION, results: [{ id: "0", actual: "greeting", latency_ms: 10 }] }));
-    return { exitCode: 0, stderr: "" };
+    return respondToInference(args);
   });
   const report = await evaluateExamples({ kind: "baseline", modelId: "Qwen/Qwen3.5-2B", baseModelRevision: QWEN_3_5_2B_REVISION,
     examples: [{ input: "hello", output: "greeting" }], system: "Classify", config, outputPath: join(root, "eval.json"),
@@ -75,11 +87,7 @@ it.each([false, true])("transfers candidate adapters correctly when directory=%s
   if (directory) await mkdir(adapter);
   else await writeFile(adapter, "archive fixture");
   const config = localRunnerConfigSchema.parse({ artifactRoot: root, gpu, evaluation: { baselineCache: false } });
-  vi.mocked(runGpuProcess).mockImplementation(async (args) => {
-    const output = args.files.find((file) => file.direction === "output")!;
-    await writeFile(output.path, JSON.stringify({ protocol_version: INFERENCE_PROTOCOL_VERSION, results: [{ id: "0", actual: "greeting", latency_ms: 10 }] }));
-    return { exitCode: 0, stderr: "" };
-  });
+  vi.mocked(runGpuProcess).mockImplementation(respondToInference);
   const report = await evaluateExamples({ kind: "candidate", modelId: "local-adapter", baseModelId: "Qwen/Qwen3.5-2B",
     baseModelRevision: QWEN_3_5_2B_REVISION, adapterPath: `file://${adapter}`,
     examples: [{ input: "hello", output: "greeting" }], system: "Classify", config, outputPath: join(root, "eval.json") });

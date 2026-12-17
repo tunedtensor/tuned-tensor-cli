@@ -128,9 +128,18 @@ tt models predict run --input new.jsonl --fields text --pii-model ./piiranha --j
 tt models predict run --input masked.jsonl --min-confidence 0.85 --batch-size 8 --json
 ```
 
-Pass the directory from `tt pipeline run --output run`. Prediction needs a
-single training step, the saved workflow and the trained checkpoint. Match
-the [text columns and masking options](../datasets.md#prepare-labelled-jsonl)
+TT selects a prediction backend from the directory you pass to `tt models predict`.
+
+- For native Laya, pass the run directory from `tt pipeline run --output run`.
+  It needs one training step, the saved workflow and the trained checkpoint.
+- For INT8 ONNX, pass the complete [exported bundle](quantization.md).
+  The CPU predictor checks the manifest and model hash before loading it.
+
+Keep runs and exports in separate directories. TT rejects a directory that
+matches multiple backends. If the selected backend fails validation, TT stops
+without trying another backend. Both paths use the same input and output format.
+
+Match the [text columns and masking options](../datasets.md#prepare-labelled-jsonl)
 used during preparation. The default input field is `input`.
 
 Each nonblank JSONL record gets an ID starting at `row-0`, the raw
@@ -153,6 +162,15 @@ Benchmarking also requires one evaluation of the trained model. TT checks
 the saved question, held-out inputs and expected labels against the run.
 The first two commands repeat inference on both checkpoints, reusing CUDA
 weight casts where supported, and report any changes in candidate predictions.
+They use the base revision saved with the run. A missing revision prevents
+a reproducible two-checkpoint benchmark. Set `HF_HUB_OFFLINE=1` to use an
+already cached snapshot of that revision.
+
+New candidate reports record a digest of the complete tuned checkpoint.
+Benchmarking and `models quantize --check-holdout` reject changed checkpoints.
+For older reports without a digest, the benchmark and export holdout results
+show `checkpoint_verified: false`.
+
 Measure batch size one for interactive use. Nearest-rank p50 and p95 include
 tokenization and prediction and exclude model loading, file I/O, redaction
 and three warm-up calls. Rows per second uses the sum of timed calls.

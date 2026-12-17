@@ -1,3 +1,4 @@
+import type { LocalFoundationSpecFile } from "./local-runtime/contracts.js";
 import {
   canonicalJson,
   canonicalFoundationPipeline,
@@ -13,6 +14,7 @@ import {
 } from "@tuned-tensor/pipeline-contract";
 import {
   assertLocalRunInputReady,
+  localPathsOverlap,
   validateBehaviorSpec,
   type LocalRunInput,
 } from "./local-runtime/local-project.js";
@@ -269,5 +271,71 @@ export function assertFoundationSettingsMatch(
       }
     }
     if (step.uses === "rl" && hp.rl_steps === 0) throw new Error("The behavior spec disables RL; update foundation.rl_steps before adding an RL stage.");
+  }
+}
+
+/** Check only retained steps. A portable recipe without a spec has no selected local engine. */
+export function createRunPlan(
+  input: LocalRunInput | undefined,
+  pipeline: unknown,
+  selection?: { only?: string[]; skip?: string[] },
+): ExecutionPlan {
+  const plan = createExecutionPlan(pipeline, selection);
+  if (input?.kind === "foundation-spec") assertFoundationPlanSupported(input.spec, plan);
+  if (input?.kind === "decision-spec") assertDecisionPlanSupported(plan);
+  return plan;
+}
+
+export function assertDecisionPlanSupported(plan: ExecutionPlan): void {
+  for (const step of plan.steps) {
+    if (step.uses === "evaluate" && step.with.evaluator !== "behavior") {
+      throw new Error(`Decision runner evaluates with the behavior evaluator; step ${step.id} uses ${step.with.evaluator}.`);
+    }
+    if (!["train", "evaluate", "compare"].includes(step.uses)) {
+      throw new Error(`Decision runner does not implement ${step.uses} (step ${step.id}).`);
+    }
+  }
+}
+
+export const FOUNDATION_OPERATIONS = ["tokenize", "pretrain", "finetune", "rl", "evaluate"] as const;
+
+export function assertFoundationPlanSupported(
+  spec: LocalFoundationSpecFile,
+  plan: ExecutionPlan,
+): void {
+  const supported = new Set<string>(FOUNDATION_OPERATIONS);
+  const unsupported = plan.steps.find((step) => !supported.has(step.uses));
+  if (unsupported) {
+    throw new Error(
+      `Foundation runner does not implement ${unsupported.uses} (step ${unsupported.id}).`,
+    );
+  }
+  if (
+    spec.foundation.corpus_path
+    && spec.foundation.validation_path
+    && localPathsOverlap(spec.foundation.corpus_path, spec.foundation.validation_path)
+  ) {
+    throw new Error(
+      "Foundation training and validation paths overlap; use disjoint corpora for held-out evaluation.",
+    );
+  }
+  if (plan.steps.some((step) => step.uses === "rl")) {
+    const invalidReward = spec.examples.findIndex(
+      (example) => !/-?\d+(?:\.\d+)?/.test(example.output.replaceAll(",", "")),
+    );
+    if (invalidReward >= 0) {
+      throw new Error(
+        `Foundation RL requires a numeric expected output for every example; examples[${invalidReward}].output has none.`,
+      );
+    }
+  }
+  for (const step of plan.steps) {
+    if (step.uses !== "pretrain") continue;
+    const processCount = step.with.nprocPerNode ?? spec.foundation.nproc_per_node;
+    if (processCount !== 1) {
+      throw new Error(
+        `Foundation nproc_per_node is ${processCount}; only 1 is supported by the current single-process runtime.`,
+      );
+    }
   }
 }

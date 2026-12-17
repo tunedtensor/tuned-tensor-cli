@@ -1,6 +1,7 @@
+import { workerFingerprint } from "./worker-fingerprint.js";
 import { evaluateTaskQuality } from "./task-quality.js";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, stat } from "node:fs/promises";
-import { createReadStream } from "node:fs";
+import { sha256File } from "./audit.js";
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { homedir } from "node:os";
@@ -63,7 +64,7 @@ import {
 } from "./model-registry.js";
 import { ProcessCancelledError } from "./process-runner.js";
 import type { LocalRunReporter } from "./run-reporter.js";
-import { localRuntimePackageRoot } from "./package-root.js";
+import { localRuntimePackageRoot, packageVersion } from "./package-root.js";
 import { createLocalStore, type LocalRunStatus, type LocalStore } from "./store.js";
 import { withHuggingFaceCacheEnvironment } from "./huggingface-cache.js";
 import { verifyLocalBaseModel } from "./prefetch.js";
@@ -509,18 +510,9 @@ const packageRoot = localRuntimePackageRoot(import.meta.url);
 
 async function hashFileIfPresent(path: string): Promise<string | null> {
   try {
-    return await hashFile(path);
+    return await sha256File(path);
   } catch {
     return null;
-  }
-}
-
-async function packageVersion(): Promise<string> {
-  try {
-    const parsed = JSON.parse(await readFile(resolve(packageRoot, "package.json"), "utf8")) as { version?: unknown };
-    return typeof parsed.version === "string" ? parsed.version : "unknown";
-  } catch {
-    return "unknown";
   }
 }
 
@@ -554,12 +546,6 @@ function preparedSourceFingerprint(args: {
   });
 }
 
-async function hashFile(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk);
-  return hash.digest("hex");
-}
-
 async function datasetFingerprints(request: FineTuneRunRequest): Promise<Record<string, string>> {
   const dataset = request.dataset_prebuilt;
   const entries: Array<[string, string | undefined]> = [
@@ -571,7 +557,7 @@ async function datasetFingerprints(request: FineTuneRunRequest): Promise<Record<
   for (const [key, value] of entries) {
     if (!value) continue;
     const datasetPath = stripFileUri(value);
-    fingerprints[key] = await hashFile(datasetPath);
+    fingerprints[key] = await sha256File(datasetPath);
   }
   return fingerprints;
 }
@@ -640,7 +626,7 @@ export async function fingerprintLocalBaseModel(
       files.push({
         path: relative(root, child).split("\\").join("/"),
         size_bytes: childMetadata.size,
-        sha256: await hashFile(child),
+        sha256: await sha256File(child),
       });
     }
   };
@@ -877,22 +863,6 @@ function stageFingerprintPath(prepared: PreparedRun, stage: FingerprintedStage):
   return `${stageOutputPath(prepared, stage)}.stage.json`;
 }
 
-async function runnerFileFingerprints(): Promise<Record<string, string | null>> {
-  const project = resolve(packageRoot, "training/adapter");
-  const bundledSource = resolve(packageRoot, "training/adapter/src");
-  const pythonSources = (await readdir(bundledSource, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith(".py"))
-    .map((entry) => resolve(bundledSource, entry.name));
-  const candidates = [...new Set([
-    ...pythonSources,
-    resolve(project, "pyproject.toml"),
-    resolve(project, "uv.lock"),
-  ])];
-  const fingerprints: Record<string, string | null> = {};
-  for (const path of candidates.sort()) fingerprints[path] = await hashFileIfPresent(path);
-  return fingerprints;
-}
-
 async function stageFingerprint(args: {
   stage: FingerprintedStage;
   prepared: PreparedRun;
@@ -905,19 +875,16 @@ async function stageFingerprint(args: {
     dry_run: args.config.dryRun,
   };
   if (args.stage === "train") {
-    const entrypointFiles = await runnerFileFingerprints();
     return hashJson({
       ...common,
       paths: args.config.paths,
-      entrypoint_files: entrypointFiles,
+      worker_sha256: await workerFingerprint("adapter/train"),
     });
   }
-  const entrypointFiles = await runnerFileFingerprints();
   const evaluation = {
     inference_protocol_version: INFERENCE_PROTOCOL_VERSION,
     inference: args.config.evaluation.inference,
     scoring: args.config.evaluation.scoring,
-    timeout_ms: args.config.evaluation.timeoutMs,
     baseline_cache: args.config.evaluation.baselineCache,
     general_regression: args.prepared.generalRegression
       ? {
@@ -930,7 +897,7 @@ async function stageFingerprint(args: {
   return hashJson({
     ...common,
     evaluation,
-    entrypoint_files: entrypointFiles,
+    worker_sha256: await workerFingerprint("adapter/evaluate"),
   });
 }
 
@@ -1093,7 +1060,7 @@ async function computePreparedRun(args: {
   const generalRegression = generalRegressionConfig
     ? {
         datasetPath: generalRegressionConfig.dataset,
-        datasetSha256: await hashFile(generalRegressionConfig.dataset),
+        datasetSha256: await sha256File(generalRegressionConfig.dataset),
         ...await evaluationSuiteFromChatJsonl(
           generalRegressionConfig.dataset,
           generalRegressionConfig.systemPrompt,
