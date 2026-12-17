@@ -84,6 +84,7 @@ export const agentWorkflowScenarios: readonly AgentWorkflowScenario[] = [
 // The default Pi loop awaits tool_execution_start listeners before executing a
 // tool. The live runner aborts at that event for anything outside this list.
 export const allowedAgentEvalTools = new Set([
+  "load_tools", // Changes the model view only. Every subsequent tool still passes this guard.
   "lookup_tt_command", "describe_pipeline", "validate_pipeline", "prepare_pipeline_run", "get_local_spec", "prepare_update_local_spec",
   "prepare_download", "list_local_runs", "inspect_local_run", "get_local_service",
 ]);

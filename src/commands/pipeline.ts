@@ -1,10 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { Command } from "commander";
 import {
   canonicalFoundationPipeline,
   canonicalPipeline,
-  createRunPlan,
   isFoundationPipeline,
   parsePipeline,
   pipelineFromFoundationHyperparameters,
@@ -30,11 +29,10 @@ import {
 import {
   loadLocalRunInput,
   parseLocalRunInput,
-  specHash,
   type LocalRunInput,
 } from "../local-runtime/local-project.js";
 import { runLocalPipeline, type LocalPipeline } from "../local-runtime/orchestrator.js";
-import { resolveProjectConfig } from "../local-runtime/project-workflow.js";
+import { loadProject, projectPlan, resolveProjectConfig } from "../local-runtime/project-workflow.js";
 import { migrateProjectWorkflow } from "../local-runtime/project-migration.js";
 import { runFoundationPipeline } from "../local-runtime/foundation-runner.js";
 import { runDecisionPipeline } from "../local-runtime/decision-runner.js";
@@ -53,12 +51,6 @@ function printPipelineWarning(message: string): void {
   // output in the log, including warnings from legacy config and host sizing.
   if (isJsonMode()) console.error(`Warning: ${message}`);
   else printWarning(message);
-}
-
-export function localConfigPath(explicitPath: string | undefined, specPath: string): string | undefined {
-  if (explicitPath) return resolve(explicitPath);
-  const adjacent = join(dirname(resolve(specPath)), "local-runner.json");
-  return existsSync(adjacent) ? adjacent : undefined;
 }
 
 function parseList(value?: string): string[] | undefined {
@@ -82,43 +74,30 @@ function pipelineFromSpec(input: Extract<LocalRunInput, { kind: "foundation-spec
   return pipelineFromFoundationHyperparameters(input.spec.name, input.spec.foundation);
 }
 
-function resolvePipelineDocument(options: { file?: string; spec: string }, specRequired: boolean) {
+async function resolvePipelineDocument(options: { file?: string; spec: string; config?: string; only?: string; skip?: string }, specRequired: boolean) {
   const specPath = resolve(options.spec);
   const requested = options.file ? loadPipelineFile(options.file) : undefined;
-  if (!existsSync(specPath)) {
-    // Recipe-only inspection is allowed only when the default spec was omitted.
-    if (specRequired) throw new Error(`Behavior spec not found: ${options.spec}.`);
-    if (requested !== undefined) return { document: parsePipeline(requested) };
-    throw new Error(`Behavior spec not found: ${options.spec}. Create tunedtensor.json or pass an explicit --file for a recipe-only preview.`);
+  const selection = { only: parseList(options.only), skip: parseList(options.skip) };
+  if (existsSync(specPath)) {
+    return loadProject(specPath, { requested, selection, config: options.config, warn: printPipelineWarning, allowRequest: true });
   }
-
-  // All downstream consumers use this snapshot, including hardware warnings.
-  const source = readFileSync(specPath, "utf8");
-  const input = parseLocalRunInput(JSON.parse(source), specPath);
-  const document = pipelineForRunInput(input, requested);
-  const spec = {
-    path: specPath,
-    sha256: specHash(source),
-    engine: specEngine(input),
-  };
-  return { document, input, spec };
+  if (specRequired) throw new Error(`Behavior spec not found: ${options.spec}.`);
+  if (requested === undefined) throw new Error(`Behavior spec not found: ${options.spec}. Create tunedtensor.json or pass an explicit --file for a recipe-only preview.`);
+  const document = parsePipeline(requested);
+  const { config } = await resolveProjectConfig(specPath, options.config, printPipelineWarning);
+  return { document, config, plan: projectPlan(undefined, document, config, selection), input: undefined, spec: undefined };
 }
 
-function specEngine(input: LocalRunInput): "adapter" | "foundation" | "decision" {
-  if (input.kind === "foundation-spec") return "foundation";
-  return input.kind === "decision-spec" ? "decision" : "adapter";
-}
-
-function outputPlan(plan: unknown, hostWarnings: string[] = []): void {
+function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: string }; gpu?: { instanceId: string } }, hostWarnings: string[] = []): void {
   if (isJsonMode()) {
-    return printJson(hostWarnings.length ? { ...plan as object, host_warnings: hostWarnings } : plan);
+    return printJson(hostWarnings.length ? { ...plan, host_warnings: hostWarnings } : plan);
   }
-  const identity = (plan as { spec?: { path: string; sha256: string } }).spec;
+  const identity = plan.spec;
+  if (plan.gpu) console.log(`GPU processes: AWS instance ${plan.gpu.instanceId}. Orchestration stays local.`);
   if (identity) console.log(`Behavior spec: ${identity.path} (sha256 ${identity.sha256})`);
-  const rl = (plan as ExecutionPlan).adapter_rl;
+  const rl = plan.adapter_rl;
   if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
-  const typed = plan as { steps: Array<{ id: string; uses: string; target: string; transfers: Array<{ from: string; from_target: string; to_target: string }> }> };
-  for (const step of typed.steps) {
+  for (const step of plan.steps) {
     console.log(`${step.id.padEnd(16)} ${step.uses.padEnd(10)} ${step.target}`);
     for (const transfer of step.transfers) console.log(`  transfer ${transfer.from}: ${transfer.from_target} -> ${transfer.to_target}`);
   }
@@ -220,18 +199,17 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--spec <path>", "Local behavior spec to validate and plan against", DEFAULT_SPEC_FILE)
     .action(async (options: { file?: string; spec: string }, command: Command) => {
       try {
-        const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
-        createRunPlan(input, document);
-        const host_warnings = await hostWarningsForPipeline(document, input);
+        const { document, input, spec, config } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+        const host_warnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
         if (isJsonMode()) {
-          return printJson({ valid: true, errors: [], spec, host_warnings });
+          return printJson({ valid: true, scope: spec ? "project" : "recipe", errors: [], spec, host_warnings });
         }
         printSuccess("Pipeline is valid.");
         for (const warning of host_warnings) printWarning(warning);
       } catch (error) {
         if (!isJsonMode()) throw error;
         process.exitCode = 1;
-        printJson({ valid: false, errors: [(error as Error).message] });
+        printJson({ valid: false, scope: options.file && !existsSync(resolve(options.spec)) ? "recipe" : "project", errors: [(error as Error).message] });
       }
     });
 
@@ -242,9 +220,8 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--only <ids>", "Comma-separated step IDs to include")
     .option("--skip <ids>", "Comma-separated step IDs to omit")
     .action(async (options: { file?: string; spec: string; only?: string; skip?: string }, command: Command) => {
-      const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
-      const plan = createRunPlan(input, document, { only: parseList(options.only), skip: parseList(options.skip) });
-      outputPlan({ ...plan, ...(spec ? { spec } : {}) }, await hostWarningsForPipeline(document, input));
+      const { document, input, spec, config, plan } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+      outputPlan({ ...plan, ...(spec ? { spec } : {}) }, config.gpu ? [] : await hostWarningsForPipeline(document, input));
     });
 
   pipeline.command("run")
@@ -263,10 +240,7 @@ export function registerPipelineCommands(parent: Command): void {
       if (options.output && options.resume) {
         throw new Error("--output and --resume are mutually exclusive.");
       }
-      const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
-      const { config } = await resolveProjectConfig(options.spec, options.config, printPipelineWarning, input);
-      const plan = createRunPlan(input, document, { only: parseList(options.only), skip: parseList(options.skip) });
-      if (config.gpu && plan.adapter_rl) throw new Error("Adapter RL supports local CUDA only.");
+      const { document, input, spec, config, plan } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
       const hostWarnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
       if (options.dryRun || config.dryRun) {
         if (isJsonMode()) {
@@ -274,12 +248,10 @@ export function registerPipelineCommands(parent: Command): void {
             dry_run: true,
             ...(spec ? { spec } : {}),
             ...plan,
-            ...(config.gpu ? { gpu: { provider: config.gpu.provider, instanceId: config.gpu.instanceId, region: config.gpu.region, profile: config.gpu.profile } } : {}),
             ...(hostWarnings.length ? { host_warnings: hostWarnings } : {}),
           });
         }
         console.log("Dry run only — no execution, artifact transfer, or credit reservation will occur.");
-        if (config.gpu) console.log(`GPU processes: AWS instance ${config.gpu.instanceId}. Orchestration stays local.`);
         return outputPlan({ ...plan, ...(spec ? { spec } : {}) }, hostWarnings);
       }
       if (spec && !isJsonMode()) console.log(`Behavior spec: ${spec.path} (sha256 ${spec.sha256})`);

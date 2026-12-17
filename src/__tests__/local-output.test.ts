@@ -27,7 +27,6 @@ function payload(
     hasJson: false,
     json: undefined,
     streamingStdout: false,
-    droppedSpecKeys: [],
     ...overrides,
   };
 }
@@ -325,7 +324,7 @@ describe("human local rendering", () => {
     expect(logs).toContain("Activated local model");
   });
 
-  it("warns when cloud-only fields were projected away", () => {
+  it("renders a successful validation", () => {
     renderLocalOutput(payload({
       args: ["validate"],
       hasJson: true,
@@ -335,11 +334,9 @@ describe("human local rendering", () => {
         behavior_spec_id: "abc",
         base_model: "Qwen/Qwen3.5-2B",
       },
-      droppedSpecKeys: ["eval_cases"],
     }));
 
     const logs = vi.mocked(console.log).mock.calls.flat().join("\n");
-    expect(logs).toContain("eval_cases");
     expect(logs).toContain("valid");
   });
 });

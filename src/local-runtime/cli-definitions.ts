@@ -2,6 +2,7 @@
 interface CliOptionDefinition {
   name: string;
   value?: string;
+  required?: boolean;
   description: string;
 }
 
@@ -118,7 +119,7 @@ const TEXT_OPTIONS = [
   { name: "--patterns-only", description: "Mask using patterns alone (limited coverage)" },
 ];
 const BATCH_OPTION = { name: "--batch-size", value: "count", description: "Inputs per inference call, 1 to 256" };
-const OUTPUT_OPTION = { name: "--output", value: "path", description: "New file path (required, never overwritten)" };
+const OUTPUT_OPTION = { required: true, name: "--output", value: "path", description: "New file path (required, never overwritten)" };
 
 export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
   runs: {
@@ -152,7 +153,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
         usage: "tt models quantize <directory> --output <new-directory> [options]",
         description: "Export a full decision run or foundation checkpoint as INT8 ONNX, or a local LoRA or Transformers model as text GGUF (requires TT_LLAMA_CPP).",
         options: [
-          { name: "--output", value: "directory", description: "New portable model directory (required)" },
+          { required: true, name: "--output", value: "directory", description: "New portable model directory (required)" },
           { name: "--format", value: "format", description: "onnx-int8 for decisions and foundation. GGUF defaults to q4_k_m, also q5_k_m or q8_0" },
           { name: "--check-holdout", description: "Compare exported decisions with the saved candidate on the frozen holdout" },
           { name: "--base", value: "directory", description: "Original local LoRA base snapshot (defaults to the pinned cached revision)" },
@@ -163,7 +164,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
         usage: "tt models predict <decision-run-or-bundle> --input <data.jsonl> [options]",
         description: "Predict typed decisions from a decision run or its quantized ONNX directory. Redaction is opt-in.",
         options: [
-          { name: "--input", value: "path", description: "Local JSONL file (required)" },
+          { required: true, name: "--input", value: "path", description: "Local JSONL file (required)" },
           ...TEXT_OPTIONS, BATCH_OPTION,
           { name: "--min-confidence", value: "probability", description: "Abstain below this probability by returning a null decision" },
           { name: "--fallback", value: "label", description: "Optional existing label for low confidence. Omit to abstain with null" },
@@ -234,7 +235,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
         usage: "tt datasets prepare <data.jsonl> --spec <template> --output <new-spec> [options]",
         description: "Replace a decision template's examples with deduplicated labelled text. Redaction is opt-in.",
         options: [
-          { name: "--spec", value: "path", description: "Decision template with task, labels and training settings" },
+          { required: true, name: "--spec", value: "path", description: "Decision template with task, labels and training settings" },
           OUTPUT_OPTION, ...TEXT_OPTIONS,
           { name: "--label-field", value: "column", description: "Expected answer column (default output)" },
           { name: "--group-by", value: "columns", description: "Keep rows sharing any of these comma-separated fields together" },
@@ -249,7 +250,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
         usage: "tt datasets split <data.jsonl> --output <new-directory> [options]",
         description: "Partition unsplit chat JSONL without changing the source or spec. Accepts a workspace path or pinned hf://datasets/org/repo@commit/file reference from a recorded download. Keep duplicate prompts together; preserve metadata.",
         options: [
-          { name: "--output", value: "directory", description: "New output directory inside the workspace (parent must exist)" },
+          { required: true, name: "--output", value: "directory", description: "New output directory inside the workspace (parent must exist)" },
           { name: "--train", value: "ratio", description: "Training fraction (default 0.8)" },
           { name: "--validation", value: "ratio", description: "Validation fraction (default 0.1)" },
           { name: "--test", value: "ratio", description: "Test fraction (default 0.1); set 0 for train/validation only" },
@@ -296,3 +297,57 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
     },
   },
 };
+
+export function parseCommandArguments(tokens: string[], definition: CliCommandDefinition): string[] {
+  const options = new Map(definition.options.map((option) => [option.name, option]));
+  const seen = new Set<string>();
+  const positionals: string[] = [];
+  let optionsEnded = false;
+
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    if (!optionsEnded && token === "--") {
+      optionsEnded = true;
+      continue;
+    }
+    if (!optionsEnded && token.startsWith("-")) {
+      const equalsIndex = token.indexOf("=");
+      const name = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
+      const inlineValue = equalsIndex === -1 ? undefined : token.slice(equalsIndex + 1);
+      const option = options.get(name);
+      if (!option) throw new Error(`Unknown option: ${name}`);
+      if (seen.has(name)) throw new Error(`Option ${name} may only be specified once.`);
+      seen.add(name);
+      if (option.value) {
+        if (inlineValue !== undefined) {
+          if (!inlineValue) throw new Error(`Option ${name} requires a value.`);
+          continue;
+        }
+        const value = tokens[index + 1];
+        if (value === undefined || value.startsWith("-")) {
+          throw new Error(`Option ${name} requires a value.`);
+        }
+        index += 1;
+      } else if (inlineValue !== undefined) {
+        throw new Error(`Option ${name} does not accept a value.`);
+      }
+      continue;
+    }
+    positionals.push(token);
+  }
+
+  if (positionals.length < (definition.minPositionals ?? 0)) {
+    throw new Error(definition.missingPositionalsMessage ?? `Missing required argument. Usage: ${definition.usage}`);
+  }
+  if (definition.maxPositionals !== undefined && positionals.length > definition.maxPositionals) {
+    throw new Error(`Too many arguments. Usage: ${definition.usage}`);
+  }
+  return positionals;
+}
+
+export function readOption(argv: string[], name: string): string | undefined {
+  const index = argv.indexOf(name);
+  if (index !== -1) return argv[index + 1];
+  const inline = argv.find((value) => value.startsWith(`${name}=`));
+  return inline?.slice(name.length + 1);
+}

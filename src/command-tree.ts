@@ -62,6 +62,18 @@ export function registerCommandTree(program: Command, version: string, runtime: 
     stdout: runtime.stdout ?? process.stdout,
     stderr: runtime.stderr ?? process.stderr,
   });
+  const commands = program.command("commands").description("List public commands and contracts for the installed CLI");
+  const describe = async (path?: string) => {
+    const { describeCommands } = await import("./command-catalog.js");
+    const result = describeCommands(version, path);
+    const output = runtime.stdout ?? process.stdout;
+    if (isJsonMode()) output.write(JSON.stringify(result, null, 2) + "\n");
+    else if ("command" in result) output.write([result.command.usage, result.command.description, ...result.command.options].join("\n") + "\n");
+    else output.write(result.commands.map(entry => entry.path + "  " + entry.description).join("\n") + "\n");
+  };
+  commands.action(() => describe());
+  commands.command("describe <path...>").description("Show the contract for an exact command path")
+    .action((path: string[]) => describe(path.join(" ")));
   registerSpecCommands(program, cwd);
   registerPipelineCommands(program);
   registerUpgradeCommand(program, {

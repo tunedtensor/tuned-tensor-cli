@@ -45,7 +45,19 @@ Outside the shell, use `tt spec view` (or `tt spec <section>`), `tt spec show`,
 `tt spec show feedback/tunedtensor.json`. For continued work on a nested
 project, `/cd feedback` makes its `tunedtensor.json` the current recipe.
 `--json` returns structured review results. `tt spec validate` exits nonzero
-for an invalid spec.
+for an invalid spec. Its scope is the document. Use `tt pipeline validate`
+to check project settings, including conflicting legacy configuration, and
+`tt validate` for dataset readiness. Uncached Hugging Face data is reported
+as `not_downloaded`. Preview commands never fetch missing data. Unknown fields
+are errors, including the retired `eval_cases` field. Preserve old cases
+separately before removing them from a spec.
+
+For scripts and external agents, use `tt commands --json` or
+`tt commands describe "pipeline run" --json`. Catalog schema version 1 includes
+the installed CLI version, usage, flags, positionals, result type, known fields
+or variants, streaming behavior and error codes. Check exit status as well as
+JSON. Validation may return `valid: false` with errors. Serving and shell
+sessions can stay open. Discovery grants no execution privileges.
 
 ## Edit, review, approve
 

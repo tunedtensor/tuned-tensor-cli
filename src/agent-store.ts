@@ -203,6 +203,7 @@ export class LocalAgentStore {
   private async pruneThreads(preserve: string): Promise<void> {
     const names = (await readdir(this.threadsDir))
       .filter((name) => /^[0-9a-f-]{36}\.json$/i.test(name));
+    if (names.length <= this.maxThreads) return;
     const protectedNames = new Set([preserve]);
     for (const name of names) {
       if (name === preserve) continue;

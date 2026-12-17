@@ -3,10 +3,9 @@ import chalk from "chalk";
 import { evaluateCapabilities, type CapabilityReport, type CapabilityVerdict } from "./local-runtime/capability.js";
 import type { HostInventory } from "./local-runtime/host-inventory.js";
 import type { LiveGpuUsage, LiveUsage } from "./local-runtime/live-usage.js";
-import { renderMascot, mascotSays, MASCOT_WIDTH } from "./mascot.js";
 import type { ShellContext } from "./shell-context.js";
 import { sanitizeTerminalText, terminalWidth, wrapTerminalLine } from "./terminal-markdown.js";
-import { hintLines, truncateText } from "./spec-view.js";
+import { truncateText } from "./spec-view.js";
 
 const accent = chalk.hex("#8B5CF6");
 const GIB = 1024 ** 3;
@@ -256,7 +255,7 @@ function workflowMark(status: WorkflowStatus): string {
 }
 
 /**
- * The banner's compact workflow list: ready workflows share one line, others
+ * The compact workflow list: ready workflows share one line, others
  * get their status only. Reasons and next steps stay in `/system`.
  */
 function workflowSummaryLines(workflows: WorkflowGuidance[], width: number): string[] {
@@ -322,7 +321,7 @@ export function renderMachinePanel(
   }
   lines.push(...renderMeterRows(meters, width));
 
-  // "What you can do" already covers a good fit; the banner only flags a problem.
+  // "What you can do" already covers a good fit; the compact panel only flags a problem.
   const fit = describeFineTuneFit(usage, context);
   if (context.spec && (options.detailed || fit.status !== "ready")) {
     lines.push(`${chalk.bold("Tune".padEnd(6))} ${fitMark(fit.status)} ${truncateText(fit.text, width - 9)}`);
@@ -368,85 +367,11 @@ export function renderMachinePanel(
 
 // ── Banner ────────────────────────────────────────────────────────────────
 
-export interface BannerInput {
-  version?: string;
-  context: ShellContext;
-  activeModel: string;
-  usage?: LiveUsage;
-  columns?: number;
-}
-
-function agentLabel(context: ShellContext): string | undefined {
-  const agent = context.agent;
-  if (!agent?.provider || !agent.model) return undefined;
-  return `${agent.provider}/${agent.model}`;
-}
-
-/** The banner's opening line: the single most useful next step. */
-export function bannerTip(input: BannerInput): string {
-  const { context, usage } = input;
-  const agent = agentLabel(context);
-  if (!agent) {
-    return "Hi! Connect a model with /login and /model. Workflow commands work now.";
-  }
-  if (!context.spec) {
-    return "What should your model do? Describe it and I'll draft a spec.";
-  }
-  if (context.spec.parseError) {
-    return "tunedtensor.json doesn't parse. Try /spec show to find the problem.";
-  }
-  const busy = usage?.gpus.find((gpu) => (gpu.utilization_percent ?? 0) >= 85);
-  if (busy) {
-    return `${sanitizeTerminalText(busy.name)} is ${busy.utilization_percent}% busy; training now may be slow.`;
-  }
-  const examples = context.spec.exampleCount ?? 0;
-  if (context.spec.hasPrebuiltDataset) {
-    return "Your spec uses a prebuilt dataset. Want me to review it or preview the workflow?";
-  }
-  if (examples < 20) {
-    return `You have ${examples} example${examples === 1 ? "" : "s"}. Want me to draft more? /spec examples lists them.`;
-  }
-  return "What would you like to work on?";
-}
-
-function specLine(context: ShellContext): string {
-  const spec = context.spec;
-  if (!spec) return `${chalk.dim("spec")} ${chalk.yellow("none here")} ${chalk.dim("· init creates one")}`;
-  if (spec.parseError) return `${chalk.dim("spec")} ${chalk.red("tunedtensor.json is invalid JSON")}`;
-  const name = sanitizeTerminalText(spec.name ?? "unnamed");
-  const facts = [
-    spec.engine === "foundation" ? "foundation" : spec.baseModel ? sanitizeTerminalText(spec.baseModel) : undefined,
-    spec.hasPrebuiltDataset ? "prebuilt dataset" : spec.exampleCount === undefined ? undefined : `${spec.exampleCount} examples`,
-  ].filter(Boolean).join(" · ");
-  return `${chalk.dim("spec")} ${chalk.bold(name)}${facts ? chalk.dim(` · ${facts}`) : ""}`;
-}
-
-export function renderBanner(input: BannerInput): string {
-  const width = panelWidth(input.columns);
-  const { context } = input;
-  const tip = bannerTip(input);
-  const heading = [
-    `${chalk.bold("TT")}${input.version ? ` ${chalk.dim(`v${input.version}`)}` : ""}`,
-    specLine(context),
-    chalk.dim(`agent ${agentLabel(context) ?? "not configured"} · workflow model ${input.activeModel}`),
-  ];
-  const mascot = renderMascot();
-  const textWidth = width - MASCOT_WIDTH - 1;
-  // Align the heading with the lower three rows of the stack.
-  const offset = mascot.length - heading.length;
-  const lines = mascot.map((row, index) => {
-    const text = heading[index - offset] ?? "";
-    return `${row} ${terminalWidth(text) > textWidth ? truncateText(text, textWidth) : text}`;
-  });
-
-  if (input.usage) {
-    lines.push("", ...renderMachinePanel(input.usage, context, { columns: input.columns }));
-  }
-  // Wrap the tip so continuation rows hang under the message text.
-  const prefix = mascotSays("");
-  const hang = terminalWidth(prefix);
-  const wrapped = wrapTerminalLine(tip, Math.max(20, width - hang));
-  lines.push("", `${prefix}${wrapped[0]}`, ...wrapped.slice(1).map((line) => `${" ".repeat(hang)}${line}`));
-  lines.push(...hintLines(["/help commands", "ctrl+c stop", "ctrl+d exit"], width));
-  return `${lines.join("\n")}\n\n`;
+/** Keep launch quiet. Project and hardware details live in /context and /system. */
+export function renderBanner(agent: ShellContext["agent"], columns = 80): string {
+  const model = agent?.provider && agent.model
+    ? sanitizeTerminalText(`${agent.provider}/${agent.model}`)
+    : "/login · /model";
+  const label = columns < 22 ? "TT" : `TT · ${truncateText(model, columns - 15)}`;
+  return `${chalk.dim(label)} · /help\n\n`;
 }

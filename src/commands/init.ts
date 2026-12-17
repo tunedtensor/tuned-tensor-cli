@@ -9,7 +9,13 @@ import {
   printWarning,
 } from "../output.js";
 import { canonicalizeBaseModel } from "../base-models.js";
-import type { ProjectSpec } from "../project-spec.js";
+import type { LocalSpec } from "../eval/types.js";
+
+export interface ProjectSpec extends LocalSpec {
+  hyperparameters?: Record<string, unknown>;
+  dataset_prebuilt?: Record<string, unknown>;
+  [key: string]: unknown;
+}
 
 const DEFAULT_SPEC_FILE = "tunedtensor.json";
 

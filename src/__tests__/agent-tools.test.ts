@@ -9,7 +9,6 @@ import {
   type AgentToolApi,
 } from "../agent-tools.js";
 import type { AgentAction } from "../agent-client.js";
-import { projectLocalSpec } from "../project-spec.js";
 
 import { localAdapterSpecFileSchema } from "../local-runtime/contracts.js";
 
@@ -27,6 +26,31 @@ function tool(name: string, api: AgentToolApi, workspaceRoot?: string) {
 }
 
 describe("Tuned Tensor agent tools", () => {
+  it("uses installed command syntax for an empty project's run and serving guidance", async () => {
+    const root = mkdtempSync(join(tmpdir(), "tt-empty-runs-"));
+    try {
+      vi.stubEnv("TT_LOCAL_HOME", join(root, "store"));
+      writeFileSync(join(root, "tunedtensor.json"), JSON.stringify({
+        name: "Sentiment", base_model: "Qwen/Qwen3.5-2B", system_prompt: "Return a label.",
+        examples: [{ input: "Good", output: "positive" }, { input: "Bad", output: "negative" }],
+      }));
+      const api = fakeApi();
+      const result = await tool("list_local_runs", api, root).execute("list", {});
+      expect(result.details).toMatchObject({
+        runs: [],
+        usage: expect.arrayContaining([
+          expect.stringMatching(/^tt runs list/),
+          expect.stringMatching(/^tt runs report <run-id>/),
+          expect.stringMatching(/^tt models serve <model-id/),
+        ]),
+      });
+      expect(api.propose).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.each([[2, 1, 1], [5, 4, 1], [10, 8, 2]])("grounds inline adapter review in the real split for %i examples", async (count, training, heldout) => {
     const root = mkdtempSync(join(tmpdir(), "tt-agent-inline-split-"));
     try {

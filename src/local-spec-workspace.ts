@@ -34,12 +34,12 @@ export const LocalProjectSpecSchema = Type.Object({
   runtime: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   pipeline: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   system_prompt: Type.String({ minLength: 1, maxLength: 10_000 }),
-  guidelines: Type.Array(NonEmptyText, { minItems: 1, maxItems: 50 }),
+  guidelines: Type.Optional(Type.Array(NonEmptyText, { maxItems: 50 })),
   constraints: Type.Optional(Type.Array(NonEmptyText, { maxItems: 50 })),
-  examples: Type.Array(Type.Object({
+  examples: Type.Optional(Type.Array(Type.Object({
     input: Type.String({ minLength: 1, maxLength: 100_000 }),
     output: Type.String({ minLength: 1, maxLength: 100_000 }),
-  }, { additionalProperties: false }), { minItems: 2, maxItems: 500 }),
+  }, { additionalProperties: false }), { maxItems: 500 })),
 }, { additionalProperties: false });
 
 export type LocalProjectSpec = Static<typeof LocalProjectSpecSchema>;
@@ -125,11 +125,18 @@ export function fingerprintWorkspaceInfo(
   return createHash("sha256").update(identity).digest("hex");
 }
 
+export function assertSpecWriteSupported(platform = process.platform): void {
+  if (platform !== "linux" && platform !== "win32") {
+    throw new Error("Secure agent spec writes require Linux or Windows. Use tt init or edit tunedtensor.json directly, then run tt validate.");
+  }
+}
+
 export async function prepareLocalSpecProject(
   workspaceRoot: string,
   spec: unknown,
   expectedWorkspaceFingerprint?: string,
 ): Promise<PreparedLocalSpecProject> {
+  assertSpecWriteSupported();
   const canonicalRoot = await canonicalWorkspace(workspaceRoot);
   const workspaceFingerprint = await fingerprintWorkspace(canonicalRoot);
   if (
@@ -169,13 +176,6 @@ export async function createLocalSpecProject(
     const detail = error instanceof Error ? error.message : String(error);
     throw new LocalSpecMutationError(detail, "not_applied", error);
   }
-  if (process.platform !== "linux" && process.platform !== "win32") {
-    throw new LocalSpecMutationError(
-      "Secure local spec creation currently requires Linux filesystem handle support.",
-      "not_applied",
-    );
-  }
-
   let workspaceHandle: Awaited<ReturnType<typeof open>> | undefined;
   let windows: WindowsWorkspace | undefined;
   try {

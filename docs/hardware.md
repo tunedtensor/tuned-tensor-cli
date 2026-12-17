@@ -5,16 +5,15 @@ is configured, `tt doctor tunedtensor.json` checks the remote AWS runtime
 instead, so a laptop without a GPU can still train there. See
 [AWS GPU setup](local-runtime/aws-gpu.md).
 
-The startup **What you can do** panel covers specs/datasets, decision training,
+The `/system` panel covers specs/datasets, decision training,
 LLM fine-tuning, training from scratch, and serving even before a spec exists.
 Decision training can use CPU or Apple MPS; the other training paths currently
 require CUDA locally or a configured AWS GPU. A missing NVIDIA GPU does not
-prevent spec creation or dataset preparation. The banner lists ready workflows on
-one line and shows only the status of the rest; `/system` adds reasons and next steps.
+prevent spec creation or dataset preparation. Use `/system` for readiness, reasons and next steps.
 
 Guidance distinguishes **Ready**, **Needs setup**, **Limited resources**,
-**Remote GPU**, **Needs verification**, and **Unsupported runtime**. Quick
-startup sampling does not install Python dependencies. `tt hardware` explicitly
+**Remote GPU**, **Needs verification**, and **Unsupported runtime**. On-demand
+usage sampling does not install Python dependencies. `tt hardware` explicitly
 checks the locked adapter and decision runtimes separately, including MPS
 availability; it may install those runtimes on first use. It does not download
 models or certify their fit. Old snapshots without a decision probe show

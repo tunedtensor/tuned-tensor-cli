@@ -20,7 +20,6 @@ export interface LocalOutputPayload {
   hasJson: boolean;
   json: unknown;
   streamingStdout: boolean;
-  droppedSpecKeys: string[];
   errorMessage?: string;
 }
 
@@ -727,14 +726,6 @@ export function renderLocalOutput(
     }
     output.write(`${JSON.stringify(localCliTextEnvelope(payload), null, 2)}\n`);
     return;
-  }
-
-  if (payload.droppedSpecKeys.length > 0) {
-    printWarning(
-      `Ignored project field(s) unsupported by the local runtime: ${
-        payload.droppedSpecKeys.join(", ")
-      }.`,
-    );
   }
 
   if (payload.hasJson && renderKnownJson(payload.args, payload.json)) return;

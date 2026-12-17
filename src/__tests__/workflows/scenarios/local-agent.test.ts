@@ -136,3 +136,50 @@ it("does not acknowledge a completed action if the reply cannot be saved", async
   await expect(c.client.runTurn(id, "What happened?", vi.fn())).rejects.toThrow("Disk full");
   expect((await c.store.load(id)).actions[0].result_reported).toBeUndefined();
 });
+
+it.each([8192, 16384, 32768])("reads and pages a 100-row project with a %i token window", async contextWindow => {
+  const examples = Array.from({ length: 100 }, (_, i) => ({ input: "Please classify feedback for product " + i, output: "yes" }));
+  writeFileSync(join(root, "tunedtensor.json"), JSON.stringify({
+    name: "Classifier", base_model: "Qwen/Qwen3.5-2B", system_prompt: "Classify each item.", examples,
+  }));
+  const c = conversation(root, [read, { tool: "get_local_spec", args: { section: "examples", offset: 75, limit: 2 } }, "Done."],
+    undefined, undefined, { contextWindow, maxTokens: 4096 });
+  const { id } = await c.client.createThread();
+  const turn = await c.client.runTurn(id, "Inspect training examples", vi.fn());
+  expect(turn.status).toBe("completed");
+  const results = c.contexts[2].messages.filter(message => message.role === "toolResult").map(result => {
+    const part = result.content[0];
+    if (part.type !== "text") throw new Error("Missing tool result");
+    return JSON.parse(part.text);
+  });
+  expect(results[0]).toMatchObject({ counts: { examples: 100 }, partial: true, validation: { valid: true } });
+  expect(results[0]).not.toHaveProperty("spec");
+  expect(results[1]).toMatchObject({ sha256: results[0].sha256, page: { total: 100, items: examples.slice(75, 77), next_offset: 77 } });
+});
+
+it("loads creation on demand, approves a prebuilt project and previews identical RL settings", async () => {
+  rmSync(join(root, "tunedtensor.json"));
+  const spec = {
+    name: "Arithmetic", base_model: "Qwen/Qwen3.5-2B", system_prompt: "Return a number.",
+    guidelines: [], examples: [], dataset_prebuilt: { training: "train.jsonl", test: "holdout.jsonl", format: "chat_jsonl" },
+    hyperparameters: { rl: { steps: 2, reward: "numeric_accuracy" } },
+  };
+  const c = conversation(root, [
+    { tool: "load_tools", args: { group: "create" } },
+    { tool: "prepare_create_local_spec", args: { spec } }, "Review.",
+  ], undefined, undefined, { contextWindow: 8192, maxTokens: 1024 });
+  const { id } = await c.client.createThread();
+  const turn = await c.client.runTurn(id, "Create the project", vi.fn());
+  const names = c.contexts.map(context => context.messages.flatMap(message =>
+    message.role === "system" ? message.toolsAdded?.map(tool => tool.name) ?? [] : []));
+  expect(names[0]).not.toContain("prepare_create_local_spec");
+  expect(names[1]).toContain("prepare_create_local_spec");
+  expect(turn.status).toBe("waiting_for_approval");
+  expect((await c.client.approveAction(turn.actions[0].id, vi.fn())).status).toBe("completed");
+  const { loadProject } = await import("../../../local-runtime/project-workflow.js");
+  const cli = await loadProject(join(root, "tunedtensor.json"));
+  const next = conversation(root, [{ tool: "prepare_pipeline_run", args: {} }, "Review preview."]);
+  const preview = await next.client.runTurn(id, "Preview", vi.fn());
+  expect(preview.actions[0].preview).toMatchObject({ plan: cli.plan, spec_sha256: cli.spec.sha256 });
+  expect(cli.plan.adapter_rl).toMatchObject({ algorithm: "reinforce", steps: 2, reward: "numeric_accuracy" });
+});

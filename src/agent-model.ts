@@ -1,4 +1,4 @@
-import { getSupportedThinkingLevels, clampThinkingLevel, type ClientIdentity, type Api, type Model } from "@earendil-works/pi-ai";
+import { normalizeContext, createInitialSystemMessage, getSupportedThinkingLevels, clampThinkingLevel, type ClientIdentity, type Api, type Model } from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -210,4 +210,22 @@ function writePrivateJson(path: string, value: unknown): void {
   ensurePrivateDir(dirname(path));
   writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
   chmodSync(path, 0o600);
+}
+
+/** Optional provider request. No workspace data, credentials in prompts or executable tools. */
+export async function checkAgentTools(runtime: AgentModelRuntime, selection: AgentSelection) {
+  const { model } = resolveAgentModel(runtime, selection);
+  if (!runtime.streamSimple) throw new Error("The runtime cannot stream tool calls.");
+  const name = "check_connection";
+  const system = createInitialSystemMessage("Test tool calling.", [{
+    name, description: "Confirm the test connection.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+  }])!;
+  const stream = await runtime.streamSimple(model as Model<Api>, normalizeContext({ messages: [
+    system, { role: "user", content: "Call check_connection once with no arguments.", timestamp: Date.now() },
+  ] }), { identity: TT_IDENTITY, signal: AbortSignal.timeout(60000), maxTokens: 256 });
+  const reply = await stream.result();
+  if (reply.stopReason !== "toolUse" || !reply.content.some(part => part.type === "toolCall" && part.name === name)) {
+    throw new Error("The provider did not return the test tool call. Check connectivity, credentials and model tool support.");
+  }
 }

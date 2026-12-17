@@ -188,6 +188,22 @@ but prebuilt data supplies the training rows instead of automatically mixing
 in the inline examples. Samples do not establish full dataset quality, and a
 download with only a training split still needs distinct held-out data.
 
+When choosing a model, configure a context window of at least 8,192 tokens.
+For a live check, add `--check-tools` to `tt agent configure`. This sends one
+synthetic request to the selected provider before saving the selection.
+Provider charges may apply. The test sends no project files and executes no
+tools. Ordinary configuration uses local metadata only.
+
+For windows up to 16,384 tokens, Pi starts with a smaller set of declarations.
+It can call `load_tools` to reveal one group at a time, including datasets,
+downloads, jobs or serving. The same permissions and approval checks apply.
+`get_local_spec` returns the exact file hash, document diagnostics, row counts
+and either a small complete spec or a labeled preview. For more detail, pass
+a top-level `section` such as `examples` and follow `next_offset`. Pages use
+row offsets for arrays and JSON text offsets for other values. Inspect an
+oversized individual row with `tt spec show`. Secure approval-based spec writes
+require Linux or Windows. On macOS, use `tt init` and a text editor.
+
 When a conversation approaches the model's context budget, TT automatically
 summarizes earlier turns using Pi and the selected model, and shows progress.
 TT limits each reply to the smallest of the model output limit, one eighth of
@@ -224,10 +240,10 @@ the cap. Each thread is limited to 1 MB, 200 messages, and 200 actions; one-way
 action claims are capped at 1,000. Use `/new` to start one, `/threads` to
 list recent conversations, and `/resume <id>` to continue one.
 
-Local spec creation waits for `/approve`, requires at least two examples,
-uses exclusive private folder/file creation, and never overwrites an existing
-path. Secure filesystem mutation is currently supported on Linux, where writes
-are anchored to open workspace and destination-directory handles. The proposal
+Local spec creation waits for `/approve` and never overwrites an existing
+path. Inline training requires at least two examples. An adapter can instead
+use a prebuilt dataset and leave guidelines and examples empty.
+On Linux and Windows, writes use secure filesystem handles. The proposal
 is bound to the current workspace so changing directories before approval fails
 safely instead of writing somewhere else. Ambiguous write failures remain
 sealed as `outcome_unknown` for manual inspection. `/reject` never mutates.
@@ -251,19 +267,17 @@ A changed workspace or spec requires a new review.
 
 Useful shell controls include `/help`, `/status`, `/context`, `/system`,
 `/model`, `/login`, `/cd`, `/clear`, and `/exit`.
-When the shell opens, the TT logo mark (drawn in the terminal) greets you with the current spec, a
-live machine panel (GPU utilization, VRAM and temperature from `nvidia-smi`,
-CPU, RAM, and free space on the model-cache filesystem) and whether this machine can
-fine-tune the spec's base model, plus a suggested next step. `/system` refreshes
-that panel and lists every certified base model's verdict. Fit verdicts come
-from the same certified memory profiles as `tt hardware`; a fresh
-`tt hardware` snapshot takes precedence over the quick live check.
+The prompt shows the selected chat model and `/help`, or setup shortcuts if
+you have not selected a model. Use `/context` for the project, `/status` for
+workflow state and `/system` for live CPU, memory, disk and GPU details.
+Only `/system` samples live usage. It also shows whether each certified
+model fits, using a recent `tt hardware` snapshot when available.
 On macOS, RAM marked `in use (est.)` excludes estimated reclaimable file cache;
 decision-training warnings use the same available-RAM estimate. This is not a
 memory-pressure measurement or a guarantee that a workload fits. CPU load is a
 one-minute average, separate from the sampled utilization percentage. Disk usage
 describes the filesystem containing the cache, not the size of downloaded models.
-The shell banner and `/context` show the inference selection (`agent
+`/context` shows the inference selection (`agent
 provider/model`) separately from the workflow model. Run `/model` with no
 arguments to list suggested models, `/model <provider>` to list that provider's
 models, or `/model <query>` to search. Switch with `/model <provider>/<model>`.

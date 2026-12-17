@@ -375,7 +375,7 @@ export async function loadLocalRunInput(
   );
 }
 
-export function specHash(source: string): string {
+export function specHash(source: string | Buffer): string {
   return createHash("sha256").update(source).digest("hex");
 }
 

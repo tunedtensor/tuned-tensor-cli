@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -16,6 +16,16 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("local agent store", () => {
+  it("does not reopen unrelated threads at the retention limit", async () => {
+    const store = new LocalAgentStore(root, { maxThreads: 2 });
+    const load = vi.spyOn(store, "load");
+    for (const id of [randomUUID(), THREAD_ID, THREAD_ID]) {
+      await store.save({ thread: { id, title: "Test", status: "active", last_message_at: null,
+        created_at: "2026-10-14T00:00:00Z", updated_at: "2026-10-14T00:00:00Z" }, messages: [], actions: [] });
+    }
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it.each([5000, 1000])("keeps summaries aligned and redacted after message/byte pruning (%i bytes)", async (maxThreadBytes) => {
     const store = new LocalAgentStore(root, { maxMessages: 4, maxThreadBytes, secretValues: ["secret-value"] });
     const state = {

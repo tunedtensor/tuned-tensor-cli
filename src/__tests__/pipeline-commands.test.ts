@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { createProgram } from "../cli.js";
 import { setJsonMode } from "../output.js";
 import * as foundationRunner from "../local-runtime/foundation-runner.js";
-import { localConfigPath } from "../commands/pipeline.js";
+import { localConfigPath } from "../local-runtime/project-workflow.js";
 
 afterEach(() => {
   setJsonMode(false);
