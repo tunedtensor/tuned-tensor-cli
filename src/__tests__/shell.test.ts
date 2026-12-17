@@ -288,13 +288,27 @@ describe("renderShellBanner", () => {
     }, columns)).trimEnd();
   }
 
-  it("keeps setup discoverable in one line", () => {
-    expect(banner(fakeContext("/p"))).toBe("TT · /login · /model · /help");
+  it("keeps the TT logo and setup shortcuts without a dashboard", () => {
+    const originalLevel = chalk.level;
+    try {
+      for (const level of [0, 3] as const) {
+        chalk.level = level;
+        const rows = banner(fakeContext("/p")).split("\n");
+        expect(rows).toHaveLength(4);
+        expect(rows[0]).toBe(level === 0 ? "   _____" : "  ⠰⣶⠒⠒⢦⡀");
+        expect(rows[1]).toMatch(/  TT$/);
+        expect(rows[2]).toContain("/login · /model · /help");
+      }
+    } finally {
+      chalk.level = originalLevel;
+    }
   });
 
   it("shows just the selected chat model and help even with a project", () => {
     const context = specContext("/p", { path: "/p/tunedtensor.json", name: "Support", exampleCount: 4, parseError: false });
-    expect(banner(context)).toBe("TT · anthropic/claude-sonnet-4-5 · /help");
+    expect(banner(context)).toContain("anthropic/claude-sonnet-4-5 · /help");
+    expect(banner(context)).not.toMatch(/Support|MACHINE|WHAT YOU CAN DO/);
+    for (const row of banner(context, 40).split("\n")) expect(terminalWidth(row)).toBeLessThanOrEqual(40);
     expect(terminalWidth(banner(context, 30))).toBeLessThanOrEqual(30);
     expect(banner(context, 20)).toBe("TT · /help");
   });

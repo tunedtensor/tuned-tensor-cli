@@ -267,8 +267,9 @@ A changed workspace or spec requires a new review.
 
 Useful shell controls include `/help`, `/status`, `/context`, `/system`,
 `/model`, `/login`, `/cd`, `/clear`, and `/exit`.
-The prompt shows the selected chat model and `/help`, or setup shortcuts if
-you have not selected a model. Use `/context` for the project, `/status` for
+The welcome screen shows the TT logo, selected chat model and `/help`, or setup
+shortcuts if you have not selected a model. Narrow terminals use a single text line.
+Use `/context` for the project, `/status` for
 workflow state and `/system` for live CPU, memory, disk and GPU details.
 Only `/system` samples live usage. It also shows whether each certified
 model fits, using a recent `tt hardware` snapshot when available.

@@ -367,11 +367,38 @@ export function renderMachinePanel(
 
 // ── Banner ────────────────────────────────────────────────────────────────
 
+// TT’s four-plane mark uses the terminal foreground on both light and dark themes.
+const STACK = [
+  "  ⠰⣶⠒⠒⢦⡀",
+  "  ⢾⣍⡳⣤⣤⣽⠦",
+  " ⠰⣞⣧⣍⣓⣺⡅",
+  "  ⠈⠙⠦⠖⠛⠁",
+] as const;
+
+const PLAIN_STACK = [
+  "   _____",
+  "  /____/|",
+  "  |____|/",
+  "  /____/",
+] as const;
+
 /** Keep launch quiet. Project and hardware details live in /context and /system. */
 export function renderBanner(agent: ShellContext["agent"], columns = 80): string {
   const model = agent?.provider && agent.model
     ? sanitizeTerminalText(`${agent.provider}/${agent.model}`)
     : "/login · /model";
-  const label = columns < 22 ? "TT" : `TT · ${truncateText(model, columns - 15)}`;
-  return `${chalk.dim(label)} · /help\n\n`;
+  if (columns < 40) {
+    const label = columns < 22 ? "TT" : `TT · ${truncateText(model, columns - 15)}`;
+    return `${chalk.dim(label)} · /help\n\n`;
+  }
+  const logo = chalk.level === 0 ? PLAIN_STACK : STACK;
+  const indent = 12;
+  const details = truncateText(model, columns - indent - terminalWidth(" · /help"));
+  return [
+    logo[0],
+    logo[1].padEnd(indent) + chalk.bold("TT"),
+    logo[2].padEnd(indent) + chalk.dim(details) + " · /help",
+    logo[3],
+    "", "",
+  ].join("\n");
 }
