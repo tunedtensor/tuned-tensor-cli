@@ -1,8 +1,11 @@
-import { normalizeContext, createInitialSystemMessage, getSupportedThinkingLevels, clampThinkingLevel, type ClientIdentity, type Api, type Model } from "@earendil-works/pi-ai";
+import {
+  normalizeContext, createInitialSystemMessage, getSupportedThinkingLevels, clampThinkingLevel,
+  type ProviderAuth, type ClientIdentity, type Api, type Model,
+} from "@earendil-works/pi-ai";
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   getAgentConfigDir,
   type AgentSelection, type AgentThinkingLevel,
@@ -11,6 +14,7 @@ import {
 export interface AgentProviderInfo {
   id: string;
   name?: string;
+  auth?: ProviderAuth;
 }
 
 // Catalog-only callers and test doubles need just the public model metadata.
@@ -31,12 +35,15 @@ export interface AgentModelRuntime {
   getModels(provider?: string): readonly AgentModelInfo[];
   getModel(provider: string, model: string): AgentModelInfo | undefined;
   hasConfiguredAuth(provider: string): boolean;
-  setRuntimeApiKey?(provider: string, apiKey: string): Promise<void>;
+  login?: ModelRuntime["login"];
+  refresh?: ModelRuntime["refresh"];
+  getAvailableSnapshot?(): readonly AgentModelInfo[];
+  isUsingOAuth?(provider: string): boolean;
   registerOpenRouterModel?(model: string): void;
 }
 
-export function missingProviderAuthMessage(): string {
-  return "No API key is saved for the selected model. Run /login, or /model to pick a different one.";
+export function missingProviderAuthMessage(provider: string): string {
+  return `Sign in with /login ${provider}, or use /model to choose another provider.`;
 }
 
 export function unknownAgentProviderMessage(provider: string, hint = "Use /login <id> or /model <id>."): string {
@@ -55,34 +62,6 @@ function pushSecret(secrets: string[], value: unknown): void {
   const secret = value.trim();
   if (!secret) return;
   if (!secrets.includes(secret)) secrets.push(secret);
-}
-
-/**
- * Write a provider API key into TT's agent `auth.json` (Pi's on-disk format).
- * Merges with existing providers. Pi's `setRuntimeApiKey` is in-memory only.
- */
-export function persistProviderApiKey(provider: string, apiKey: string, authPath = getAgentAuthPath()): void {
-  const key = apiKey.trim();
-  if (!key) {
-    throw new Error("API key cannot be empty.");
-  }
-  let stored: Record<string, unknown> = {};
-  if (existsSync(authPath)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(readFileSync(authPath, "utf-8"));
-    } catch (error) {
-      throw new Error(
-        `Failed to read ${authPath}: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    if (!isRecord(parsed)) {
-      throw new Error(`Invalid auth.json: expected an object at ${authPath}`);
-    }
-    stored = parsed;
-  }
-  stored[provider] = { type: "api_key", key };
-  writePrivateJson(authPath, stored);
 }
 
 /** API keys and OAuth tokens from TT's agent auth file, for thread redaction. */
@@ -116,10 +95,11 @@ export interface ResolvedAgentModel {
 export function resolveAgentModel(
   runtime: AgentModelRuntime,
   selection: AgentSelection,
+  adjustThinking = false,
 ): ResolvedAgentModel {
-  const resolved = resolveAgentModelDefinition(runtime, selection);
+  const resolved = resolveAgentModelDefinition(runtime, selection, adjustThinking);
   if (!runtime.hasConfiguredAuth(selection.provider)) {
-    throw new Error(missingProviderAuthMessage());
+    throw new Error(missingProviderAuthMessage(selection.provider));
   }
   return resolved;
 }
@@ -206,15 +186,9 @@ function ensurePrivateDir(dir: string): void {
   chmodSync(dir, 0o700);
 }
 
-function writePrivateJson(path: string, value: unknown): void {
-  ensurePrivateDir(dirname(path));
-  writeFileSync(path, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
-  chmodSync(path, 0o600);
-}
-
 /** Optional provider request. No workspace data, credentials in prompts or executable tools. */
-export async function checkAgentTools(runtime: AgentModelRuntime, selection: AgentSelection) {
-  const { model } = resolveAgentModel(runtime, selection);
+export async function checkAgentTools(runtime: AgentModelRuntime, selection: AgentSelection, adjustThinking = false) {
+  const { model } = resolveAgentModel(runtime, selection, adjustThinking);
   if (!runtime.streamSimple) throw new Error("The runtime cannot stream tool calls.");
   const name = "check_connection";
   const system = createInitialSystemMessage("Test tool calling.", [{

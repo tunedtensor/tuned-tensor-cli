@@ -104,46 +104,33 @@ The agent and model can both run locally. Hugging Face searches and downloads
 still use the network. Set `TT_NO_UPDATE_CHECK=1` to disable npm update checks.
 Leave `runtime.gpu` unset for training on this machine.
 
-## Other providers
+## Connecting a provider
 
-For example, with OpenRouter:
+Open `tt` and type `/model`. Search by provider, model ID or name. Use the
+arrow keys to move, Enter to choose and Esc to cancel. If the provider needs
+credentials, TT opens Pi’s sign-in flow and finishes selecting the model
+after you sign in. You can also start with `/login` to browse sign-in methods.
 
-```text
-› /login openrouter
-› /model openrouter/<model-id>
-```
+- `/login openai` offers **Sign in with ChatGPT** or a hidden API key prompt.
+  Follow the link in your browser. If the callback cannot reach this terminal,
+  paste the final redirect URL into the hidden prompt.
+- `/model openai` searches just OpenAI. A partial ID like
+  `/model openai/gpt-6.3` lets you confirm the exact variant.
+- `/model openrouter/<vendor>/<model>` selects an exact OpenRouter ID.
+  OpenRouter can validate IDs newer than Pi’s catalog. TT uses conservative
+  context and output limits for unknown IDs.
 
-`/login` asks which provider, then prompts for that provider's API key with
-hidden input. `/login <provider>` skips the provider prompt.
-`/model openrouter` lists the bundled catalog, but you can select any OpenRouter model ID, including one
-newer than that catalog. OpenRouter validates the selected ID. New IDs use
-conservative context/output defaults; custom metadata can be supplied in
-`~/.tuned-tensor/agent/models.json`. For a model without reasoning support,
-configure it with
-`tt agent configure --provider openrouter --model <model-id> --thinking off`.
-Inference is billed by your provider, if at all.
+The picker starts with Pi’s bundled and cached models, then refreshes the
+relevant configured providers in the background. Set `PI_OFFLINE=1` to skip
+catalog requests. Sign-in and remote inference still require a connection.
+Your provider determines model access and any charges. Saving an API key
+does not send a test prompt.
 
-Provider keys are stored under TT's local agent config
-(`~/.tuned-tensor/agent/auth.json`, readable only by you). Custom endpoints and
-models go in `~/.tuned-tensor/agent/models.json`. `tt` does not read
-`~/.pi/agent/`. `/model` and `/login` feature OpenAI and OpenRouter. Other
-catalog providers remain available by ID. Unauthenticated entries are marked
-`auth required`. Local endpoints such as Ollama use a placeholder `apiKey` in
-`models.json`.
-
-
-After a model is selected, the banner shows it and ordinary sentences go to
-the agent:
-
-```text
-tt v0.15.0
-agent openrouter/anthropic/claude-sonnet-5 · workflow model base
-tt › What would you like to work on?
-/help commands · ctrl+c stop · ctrl+d exit
-
-› What happened in my latest training run?
-› runs list
-```
+Pi stores credentials in `~/.tuned-tensor/agent/auth.json`. Keys and pasted
+authorization codes stay out of shell history. A new login replaces the saved
+credential for that provider. TT keeps its own settings and catalog cache
+separate from `~/.pi/agent/`. Put custom endpoints and model metadata in
+`~/.tuned-tensor/agent/models.json`.
 
 Known commands such as `runs list` run directly; tab completes them. Ordinary
 sentences go through the locally orchestrated model session. The
@@ -265,12 +252,12 @@ A changed workspace or spec requires a new review.
 
 ## Shell controls and model selection
 
-Useful shell controls include `/help`, `/status`, `/context`, `/system`,
-`/model`, `/login`, `/cd`, `/clear`, and `/exit`.
-The welcome screen shows the TT logo, selected chat model and `/help`, or setup
-shortcuts if you have not selected a model. Narrow terminals use a single text line.
-Use `/context` for the project, `/status` for
-workflow state and `/system` for live CPU, memory, disk and GPU details.
+Use `/help` for common actions, `/help runs` to filter and `/help all` for
+the full list. The welcome screen shows the TT logo, selected model and
+`/help`. Narrow terminals use one line.
+
+`/status` shows the project, chat model, active training model and latest run.
+`/context` remains an alias. Use `/system` for CPU, memory, disk and GPU details.
 Only `/system` samples live usage. It also shows whether each certified
 model fits, using a recent `tt hardware` snapshot when available.
 On macOS, RAM marked `in use (est.)` excludes estimated reclaimable file cache;
@@ -278,10 +265,10 @@ decision-training warnings use the same available-RAM estimate. This is not a
 memory-pressure measurement or a guarantee that a workload fits. CPU load is a
 one-minute average, separate from the sampled utilization percentage. Disk usage
 describes the filesystem containing the cache, not the size of downloaded models.
-`/context` shows the inference selection (`agent
-provider/model`) separately from the workflow model. Run `/model` with no
-arguments to list suggested models, `/model <provider>` to list that provider's
-models, or `/model <query>` to search. Switch with `/model <provider>/<model>`.
+
+The shell accepts `/model <query>` for search and `/model <provider>/<model>`
+for an exact switch. Pi adjusts a saved thinking level if the selected model
+no longer supports it. Explicit `--thinking` choices are checked strictly.
 The equivalent non-interactive commands are `tt agent models`,
 `tt agent configure --provider <provider> --model <model>`, and `tt agent status`.
 `tt agent configure --thinking` accepts `off`, `minimal`, `low`, `medium`,

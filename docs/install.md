@@ -93,4 +93,4 @@ Earlier releases offered an optional hosted service (`tt cloud`, `tt auth`,
 as `tunedtensor/managed`). That service is retired and those commands are
 removed. Local projects, run stores and saved provider settings keep working
 unchanged; a saved `tunedtensor/managed` selection counts as unconfigured, so
-choose your own provider with `/login` and `/model`.
+use `/model` to choose a model and sign in to its provider.

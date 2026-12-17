@@ -8,6 +8,7 @@ interface CliOptionDefinition {
 
 export interface CliCommandDefinition {
   usage: string;
+  aliasFor?: string;
   description: string;
   options: readonly CliOptionDefinition[];
   minPositionals?: number;
@@ -214,6 +215,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
       },
       serve: {
         usage: "tt models serve <model-id|active|base|foundation> [options]",
+        aliasFor: "serve",
         description: "Alias for `tt serve`.",
         options: MODEL_SERVE_OPTIONS,
         minPositionals: 1,

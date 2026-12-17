@@ -341,11 +341,15 @@ export function formatShellContext(context: ShellContext): string[] {
   const lines = [
     `Project        ${context.projectName}`,
     `Directory      ${context.cwd}`,
-    `Spec           ${specLabel}`,
+    `Spec           ${specLabel}${context.spec?.name ? ` (${context.spec.name})` : ""}`,
     `Spec ID        ${valueOrDash(context.spec?.id)}`,
     `Base model     ${valueOrDash(context.spec?.baseModel)}`,
     `Examples       ${valueOrDash(context.spec?.exampleCount)}`,
     `Agent model    ${agentLabel(context)}`,
+    `Active model   ${context.local.activeModelId ?? "base"}`,
+    `Latest run     ${context.local.latestRun
+      ? `${context.local.latestRun.id} (${context.local.latestRun.status ?? "unknown"})`
+      : "none"}`,
     `Local config   ${context.local.configPath ?? "not found"}`,
     `Artifact root  ${context.local.artifactRoot}`,
     `Store root     ${context.local.storeRoot}`,
@@ -353,17 +357,4 @@ export function formatShellContext(context: ShellContext): string[] {
   ];
   for (const warning of context.warnings) lines.push(`Warning        ${warning}`);
   return lines;
-}
-
-export function formatShellStatus(context: ShellContext): string[] {
-  return [
-    `Spec           ${context.spec?.name ?? (context.spec ? "unnamed" : "not found")}`,
-    `Agent model    ${agentLabel(context)}`,
-    `Local config   ${context.local.configPath ?? "not found"}`,
-    `Active model   ${context.local.activeModelId ?? "base"}`,
-    `Latest run     ${context.local.latestRun
-      ? `${context.local.latestRun.id} (${context.local.latestRun.status ?? "unknown"})`
-      : "none"}`,
-    `Host           ${context.host?.line ?? "not inventoried (run tt hardware)"}`,
-  ];
 }

@@ -20,16 +20,16 @@ export const LOCAL_COMMANDS = [
 export type LocalCommandName = (typeof LOCAL_COMMANDS)[number];
 
 export const LOCAL_COMMAND_DESCRIPTIONS: Record<LocalCommandName, string> = {
-  info: "Show the installed local runtime version and runner status",
-  init: "Create a local tunedtensor.json behavior spec",
-  doctor: "Check the host and optional run input before starting work",
-  hardware: "Inventory this host and report what TT can train, fine-tune, or infer",
-  validate: "Validate a local behavior spec without executing it",
-  serve: "Serve a verified adapter, the active model, or the protected base",
-  runs: "Inspect and benchmark locally stored runs",
-  models: "Inspect, predict, quantize, verify, prefetch, or serve local models",
-  datasets: "Prepare, redact, split or download datasets",
-  assets: "List, locate, or verify downloaded Hugging Face datasets and models",
+  info: "Show runtime version and runner status",
+  init: "Create tunedtensor.json",
+  doctor: "Check the host and project before a run",
+  hardware: "Check what fits on this machine",
+  validate: "Check project settings and inputs",
+  serve: "Start a local model server",
+  runs: "Inspect, compare and benchmark runs",
+  models: "Manage and test local models",
+  datasets: "Prepare and verify datasets",
+  assets: "Find and verify downloads",
 };
 
 export interface LocalCommandRuntime {

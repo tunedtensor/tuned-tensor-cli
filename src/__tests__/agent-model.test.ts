@@ -9,12 +9,11 @@ import {
   resolveAgentModelDefinition,
   getAgentAuthPath,
   getAgentModelsPath,
-  persistProviderApiKey,
   readStoredProviderSecrets,
   resolveAgentModel,
   type AgentModelRuntime,
 } from "../agent-model.js";
-import { FEATURED_AGENT_PROVIDERS, recommendAgentModels } from "../agent-control.js";
+import { FEATURED_AGENT_PROVIDERS } from "../agent-control.js";
 
 const originalConfigHome = process.env.TUNED_TENSOR_HOME;
 const originalPiAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -79,7 +78,7 @@ describe("local agent model resolution", () => {
       provider: "anthropic",
       model: "claude-sonnet-4-5",
       thinking: "medium",
-    })).toThrow(/No API key is saved for the selected model.*\/login.*\/model/i);
+    })).toThrow(/Sign in with \/login anthropic.*\/model/i);
   });
 
   it("rejects a thinking level unsupported by the selected model", () => {
@@ -101,11 +100,8 @@ describe("local agent model resolution", () => {
       expect(productionRuntime.getModels().length).toBeGreaterThan(0);
       const providerIds = productionRuntime.getProviders().map((provider) => provider.id);
       expect(providerIds).toEqual(expect.arrayContaining([...FEATURED_AGENT_PROVIDERS]));
-      expect(recommendAgentModels(productionRuntime).map((model) => `${model.provider}/${model.id}`))
-        .toEqual([
-          "openai/gpt-5.6-sol",
-          "openrouter/anthropic/claude-sonnet-5",
-        ]);
+      expect(productionRuntime.getProvider("openai")?.auth.oauth).toBeDefined();
+      expect(productionRuntime.getProvider("openai")?.auth.apiKey?.login).toBeDefined();
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       rmSync(xdg, { recursive: true, force: true });
@@ -137,6 +133,7 @@ describe("local agent model resolution", () => {
     const selection = { provider: model.provider, model: model.id, thinking: "off" as const };
     expect(() => resolveAgentModel(rt, selection)).toThrow(/Supported levels: low, high/);
     expect(resolveAgentModelDefinition(rt, selection, true).thinking).toBe("low");
+    expect(resolveAgentModel(rt, selection, true).thinking).toBe("low");
   });
 
   it("preserves existing models.json including custom OpenRouter headers", async () => {
@@ -222,7 +219,7 @@ describe("local agent model resolution", () => {
     }
   });
 
-  it("persists an API key into auth.json without clobbering other providers", () => {
+  it("uses Pi to persist an API key without clobbering other providers", async () => {
     const xdg = isolatedConfigHome();
     try {
       const authPath = getAgentAuthPath();
@@ -231,13 +228,15 @@ describe("local agent model resolution", () => {
         openai: { type: "api_key", key: "sk-keep-openai" },
         groq: { type: "oauth", access: "groq-access-token", refresh: "groq-refresh-token", expires: 1 },
       }));
-      persistProviderApiKey("openrouter", "  sk-or-persisted  ");
+      const pi = await createPiModelRuntime();
+      await pi.login("openrouter", "api_key", { prompt: async () => "sk-or-persisted", notify() {} });
+      expect(pi.hasConfiguredAuth("openrouter")).toBe(true);
       expect(JSON.parse(readFileSync(authPath, "utf-8"))).toEqual({
         openai: { type: "api_key", key: "sk-keep-openai" },
         groq: { type: "oauth", access: "groq-access-token", refresh: "groq-refresh-token", expires: 1 },
         openrouter: { type: "api_key", key: "sk-or-persisted" },
       });
-      persistProviderApiKey("openrouter", "sk-or-replaced");
+      await pi.login("openrouter", "api_key", { prompt: async () => "sk-or-replaced", notify() {} });
       expect(JSON.parse(readFileSync(authPath, "utf-8")).openrouter).toEqual({
         type: "api_key",
         key: "sk-or-replaced",
@@ -248,13 +247,14 @@ describe("local agent model resolution", () => {
     }
   });
 
-  it("refuses to clobber an unparseable auth.json", () => {
+  it("refuses to clobber an unparseable auth.json", async () => {
     const xdg = isolatedConfigHome();
     try {
       const authPath = getAgentAuthPath();
       mkdirSync(dirname(authPath), { recursive: true });
       writeFileSync(authPath, "{ not json");
-      expect(() => persistProviderApiKey("openrouter", "sk-or-new")).toThrow(/Failed to read/);
+      const pi = await createPiModelRuntime();
+      await expect(pi.login("openrouter", "api_key", { prompt: async () => "sk-or-new", notify() {} })).rejects.toThrow();
       expect(readFileSync(authPath, "utf-8")).toBe("{ not json");
     } finally {
       rmSync(xdg, { recursive: true, force: true });

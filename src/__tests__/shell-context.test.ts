@@ -14,7 +14,6 @@ import { join } from "node:path";
 import {
   discoverShellContext,
   formatShellContext,
-  formatShellStatus,
   redactApiKey,
 } from "../shell-context.js";
 
@@ -262,11 +261,10 @@ describe("context helpers", () => {
     });
 
     const contextText = formatShellContext(context).join("\n");
-    const statusText = formatShellStatus(context).join("\n");
     expect(contextText).not.toContain("Cloud auth");
     expect(contextText).not.toContain("Cloud endpoint");
-    expect(statusText).toContain("Host           not inventoried (run tt hardware)");
-    expect(statusText).not.toContain("nvidia-smi");
+    expect(contextText).toContain("Host           not inventoried (run tt hardware)");
+    expect(contextText).not.toContain("nvidia-smi");
   });
 
   it("reads a cached hardware snapshot without probing the GPU", async () => {
@@ -293,7 +291,7 @@ describe("context helpers", () => {
       env: { HOME: home },
     });
     expect(context.host?.gpuName).toBe("NVIDIA GB10");
-    expect(formatShellStatus(context).join("\n")).toContain("Qwen train ready");
-    expect(formatShellStatus(context).join("\n")).not.toContain("nvidia-smi");
+    expect(formatShellContext(context).join("\n")).toContain("Qwen train ready");
+    expect(formatShellContext(context).join("\n")).not.toContain("nvidia-smi");
   });
 });

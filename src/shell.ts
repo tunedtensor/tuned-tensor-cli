@@ -19,6 +19,8 @@ import { createInterface, type Interface } from "node:readline";
 import {
   COMMAND_CATALOG,
   SLASH_COMMANDS,
+  CONVERSATION_COMMANDS,
+  suggestInShell,
   createCommandCompleter,
   groupedCatalog,
   type WorkflowMode,
@@ -27,24 +29,14 @@ import {
   discoverShellContext,
   readShellAgent,
   formatShellContext,
-  formatShellStatus,
   type ShellContext,
   type TargetSource,
 } from "./shell-context.js";
-import {
-  describeAgentModel,
-  findAgentProvider,
-  listAgentModels,
-  listAgentProviders,
-  loginAgentProvider,
-  recommendAgentModels,
-  setAgentModel,
-  type AgentModelChoice,
-  type AgentModelSummary,
-  type AgentProviderChoice,
-} from "./agent-control.js";
-import { unknownAgentProviderMessage, type AgentModelRuntime } from "./agent-model.js";
-import { promptHiddenInput, promptKeyChoice, promptVisibleInput } from "./secret-prompt.js";
+import { findAgentProvider, listAgentModels, listAgentProviders, setAgentModel } from "./agent-control.js";
+import type { AgentModelRuntime } from "./agent-model.js";
+import { terminalModelDialog, type ModelDialog, type RunModelDialog } from "./model-dialog.js";
+import { pickModel, signIn } from "./model-menu.js";
+import { promptKeyChoice } from "./secret-prompt.js";
 
 export type { WorkflowMode } from "./command-catalog.js";
 
@@ -62,13 +54,7 @@ export interface ShellAgent {
   interrupt(): boolean;
 }
 
-const AGENT_SLASH_COMMANDS = new Set([
-  "new",
-  "threads",
-  "resume",
-  "approve",
-  "reject",
-]);
+const AGENT_SLASH_COMMANDS = new Set(CONVERSATION_COMMANDS.map(command => command.path.slice(1)));
 
 export class ShellParseError extends Error {
   constructor(message: string) {
@@ -223,6 +209,9 @@ export function routeShellCommand(
     }
   }
 
+  if (args[0] === "shell" && !args.includes("--help") && !args.includes("-h")) {
+    throw new ShellParseError("The TT shell is already open. Use /help to find a command.");
+  }
   return { args };
 }
 
@@ -240,6 +229,7 @@ export function isCatalogCommand(
   if (args[0] === "status") {
     return args.length === 1 || args[1]?.startsWith("-") === true;
   }
+  if (WORKFLOW_ROOT_COMMANDS.has(args[0]!) && (args.length === 1 || ["--help", "-h"].includes(args[1]!))) return true;
   return COMMAND_CATALOG.some((command) => {
     const path = command.path.split(" ");
     return path.every((token, index) => args[index] === token);
@@ -252,36 +242,15 @@ function hasCatalogIntent(input: string): boolean {
   return isCatalogCommand(args);
 }
 
-export type SlashCommandName =
-  | "spec"
-  | "palette"
-  | "help"
-  | "status"
-  | "context"
-  | "system"
-  | "model"
-  | "login"
-  | "clear"
-  | "cd"
-  | "exit";
+type SlashName<T> = T extends `/${infer Name}` ? Name : never;
+export type SlashCommandName = SlashName<typeof SLASH_COMMANDS[number]["path"]>;
 
 export interface ParsedSlashCommand {
   name: SlashCommandName;
   args: string[];
 }
 
-const SLASH_NAMES = new Set([
-  "spec",
-  "help",
-  "status",
-  "context",
-  "system",
-  "model",
-  "login",
-  "clear",
-  "cd",
-  "exit",
-]);
+const SLASH_NAMES = new Set(SLASH_COMMANDS.map(command => command.path.slice(1)));
 
 /** Workflow command roots (runs, models, …) people commonly mistype with a slash. */
 const WORKFLOW_ROOT_COMMANDS = new Set(
@@ -307,7 +276,7 @@ function editDistance(left: string, right: string): number {
 }
 
 function suggestSlashCommands(rawName: string): string[] {
-  const names = [...SLASH_NAMES].sort();
+  const names = [...SLASH_NAMES, ...AGENT_SLASH_COMMANDS].sort();
   const prefixMatches = names.filter((name) => name.startsWith(rawName));
   if (prefixMatches.length > 0) return prefixMatches;
   return names.filter((name) => editDistance(name, rawName) <= 2);
@@ -331,7 +300,7 @@ function unknownSlashCommandError(rawName: string): ShellParseError {
 export function parseSlashCommand(input: string): ParsedSlashCommand | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
-  if (trimmed === "?") return { name: "help", args: [] };
+  if (trimmed === "?" || trimmed === "/") return { name: "help", args: [] };
   if (trimmed.startsWith("? ")) {
     return {
       name: "help",
@@ -339,15 +308,15 @@ export function parseSlashCommand(input: string): ParsedSlashCommand | null {
     };
   }
   if (!trimmed.startsWith("/")) return null;
-  if (trimmed === "/") return { name: "palette", args: [] };
 
   const tokens = tokenizeShellInput(trimmed);
-  const rawName = tokens[0]!.slice(1).toLowerCase();
+  const name = tokens[0]!.slice(1).toLowerCase();
+  const rawName = name === "context" ? "status" : name;
   if (!SLASH_NAMES.has(rawName)) {
     throw unknownSlashCommandError(rawName);
   }
   return {
-    name: rawName as Exclude<SlashCommandName, "palette">,
+    name: rawName as SlashCommandName,
     args: tokens.slice(1),
   };
 }
@@ -369,8 +338,7 @@ export interface ShellSessionIO {
   write(text: string): void;
   writeError(text: string): void;
   clear(): void;
-  promptLine?(message: string): Promise<string>;
-  promptSecret?(message: string): Promise<string>;
+  withModelDialog?: RunModelDialog;
 }
 
 export type ShellContextProvider = (
@@ -409,10 +377,9 @@ function errorMessage(error: unknown): string {
  * so the conversation remains the strongest element on screen. */
 const successMark = (): string => chalk.green("✓");
 const errorMark = (): string => chalk.red("✗");
-const accent = chalk.hex("#8B5CF6");
 const SPEC_USAGE = `Usage: /spec [${SPEC_SECTIONS.join("|")}|show|diff|validate|history] [path/to/tunedtensor.json]`;
 
-/** Label width used by formatShellStatus/formatShellContext. */
+/** Label width used by formatShellContext. */
 const DETAIL_LABEL_WIDTH = 15;
 
 function styleDetailLines(lines: string[]): string[] {
@@ -420,13 +387,9 @@ function styleDetailLines(lines: string[]): string[] {
     if (line.length <= DETAIL_LABEL_WIDTH) return line;
     const label = line.slice(0, DETAIL_LABEL_WIDTH);
     if (!label.trim()) return line;
-    const color = label.startsWith("Warning") ? chalk.yellow : accent.bold;
+    const color = label.startsWith("Warning") ? chalk.yellow : chalk.bold;
     return `${color(label)}${line.slice(DETAIL_LABEL_WIDTH)}`;
   });
-}
-
-function detailLine(label: string, value: string): string {
-  return `${label.padEnd(DETAIL_LABEL_WIDTH)}${value}`;
 }
 
 function assertNoArgs(command: string, args: string[]): void {
@@ -446,50 +409,33 @@ function expandDirectory(
   return isAbsolute(value) ? resolve(value) : resolve(cwd, value);
 }
 
-function helpText(mode: WorkflowMode, query?: string, palette = false): string {
-  const groups = groupedCatalog(mode, query);
-  const lines: string[] = [];
-  lines.push(accent.bold(palette
-    ? "Commands — type a command, or prefix with : to make the intent explicit"
-    : `TT commands${query ? ` matching ${JSON.stringify(query)}` : ""}`));
-
-  if (groups.size === 0) {
-    lines.push(chalk.dim("  No matching commands."));
+export function helpText(mode: WorkflowMode, query?: string): string {
+  const word = query?.trim().toLowerCase();
+  const all = word === "all";
+  const lines = [chalk.bold(word && !all ? `TT commands matching ${JSON.stringify(query)}` : "TT commands")];
+  function group(title: string, commands: readonly { path: string; args?: string; description: string }[]) {
+    if (!commands.length) return;
+    lines.push("", chalk.bold(title));
+    for (const command of commands) {
+      const usage = [command.path, command.args].filter(Boolean).join(" ");
+      lines.push(`  ${chalk.bold(usage.padEnd(20))} ${command.description}`);
+    }
+  }
+  const matches = (item: { path: string; description: string }) =>
+    !word || all || `${item.path} ${item.description}`.toLowerCase().includes(word);
+  group("Session", SLASH_COMMANDS.filter(matches));
+  group("Conversation", CONVERSATION_COMMANDS.filter(matches));
+  if (!word) {
+    lines.push("", "  init → validate → pipeline run --dry-run → pipeline run → runs list",
+      chalk.dim("  Ask in plain text, press Tab to complete, or use /help all for every command."));
   } else {
-    for (const [group, commands] of groups) {
-      lines.push("");
-      lines.push(chalk.bold(group));
-      for (const command of commands) {
-        lines.push(`  ${accent(command.path.padEnd(22))} ${command.description}`);
-      }
+    for (const [name, commands] of groupedCatalog(mode, all ? undefined : word)) {
+      group(name, commands.filter(command => suggestInShell(command.path)));
     }
+    if (["spec", "/spec"].includes(word)) lines.push("", "  /spec show       Print the source JSON", `  /spec <section>  ${SPEC_SECTIONS.join(", ")}`);
+    if (lines.length === 1) lines.push(chalk.dim("  No matches. Try /help all."));
   }
-
-  if (!query) {
-    lines.push("");
-    lines.push(chalk.bold("Conversation"));
-    lines.push(`  ${accent("plain text".padEnd(22))} Ask the Tuned Tensor agent anything.`);
-    lines.push(`  ${accent("/new".padEnd(22))} Start a new agent conversation.`);
-    lines.push(`  ${accent("/threads".padEnd(22))} List recent conversations.`);
-    lines.push(`  ${accent("/resume <id>".padEnd(22))} Resume a conversation.`);
-    lines.push(`  ${accent("/approve [id]".padEnd(22))} Approve an action left pending.`);
-    lines.push(`  ${accent("/reject [id]".padEnd(22))} Reject an action left pending.`);
-    lines.push("");
-    lines.push(chalk.bold("Session"));
-    for (const command of SLASH_COMMANDS) {
-      lines.push(`  ${accent(command.path.padEnd(22))} ${command.description}`);
-    }
-    lines.push(`  ${accent("?".padEnd(22))} Alias for /help.`);
-    lines.push("");
-    lines.push(chalk.bold("Behavior spec"));
-    lines.push(`  ${accent("/spec".padEnd(22))} Readable overview of tunedtensor.json.`);
-    lines.push(`  ${accent("/spec <section>".padEnd(22))} One section in full: ${SPEC_SECTIONS.join(", ")}.`);
-    lines.push(`  ${accent("/spec show".padEnd(22))} The raw JSON, highlighted.`);
-    lines.push(chalk.dim(
-      "\nKnown TT commands execute directly; other text goes to the agent. Prefix a command with : to make the intent explicit.",
-    ));
-  }
-  return `${lines.join("\n")}\n`;
+  return lines.join("\n") + "\n";
 }
 
 export function renderShellBanner(snapshot: ShellSessionSnapshot, columns?: number): string {
@@ -499,7 +445,7 @@ export function renderShellBanner(snapshot: ShellSessionSnapshot, columns?: numb
 export function renderShellPrompt(): string {
   // Readline must own a self-contained prompt. Leaving a background style open
   // lets prompt redraws leak into streamed agent output.
-  return `${accent.bold("›")} `;
+  return `${chalk.bold("›")} `;
 }
 
 export class TunedTensorShellSession {
@@ -585,103 +531,54 @@ export class TunedTensorShellSession {
     return await this.agentModelRuntime();
   }
 
-  private renderAgentModel(runtime: AgentModelRuntime, query?: string): string[] {
-    let summary;
-    try {
-      summary = describeAgentModel(runtime, this.env);
-    } catch {
-      summary = undefined;
-    }
-    const label = summary
-      ? `${summary.provider}/${summary.model}${summary.modelName && summary.modelName !== summary.model ? ` (${summary.modelName})` : ""} — thinking ${summary.thinking}, auth ${summary.authenticated ? "configured" : "required"}`
-      : "not configured";
-    const lines = styleDetailLines([
-      detailLine("Agent model", label),
-      detailLine("Change", "/model <provider>/<model>"),
-      detailLine("List", "/model <provider>"),
-      detailLine("Search", "/model <query>"),
-      detailLine("Login", "/login <provider>"),
-    ]);
+  private async configureAgent(command: ParsedSlashCommand, dialog?: ModelDialog): Promise<void> {
+    const runtime = await this.requireAgentModelRuntime();
+    const current = this.selection?.provider && this.selection.model
+      ? `${this.selection.provider}/${this.selection.model}` : undefined;
+    let target = command.args.join(" ").trim();
+    const connect = async (provider?: string) => {
+      if (!dialog) throw new ShellParseError("Provider login needs an interactive tt session.");
+      const id = await signIn(runtime, dialog, provider);
+      this.io.write(`${successMark()} Saved ${id} credentials.\n`);
+      return id;
+    };
 
-    const catalog = { includeUnauthenticated: true } as const;
-    const featuredCatalog = { ...catalog, featuredOnly: true } as const;
-    const provider = query ? findAgentProvider(runtime, query) : undefined;
-    if (provider) {
-      const matches = listAgentModels(runtime, { ...catalog, provider: provider.id });
-      lines.push("", chalk.bold(`Models from ${provider.id}`));
-      this.appendAgentModelChoices(lines, matches, summary, 20, "/model <query> to search");
-      if (matches.length === 0) {
-        lines.push(chalk.dim("  no models"));
-      }
-      return lines;
+    if (command.name === "login") {
+      if (command.args.length > 1) throw new ShellParseError("Usage: /login [<provider>]");
+      target = await connect(target || undefined);
     }
 
-    if (query) {
-      const matches = listAgentModels(runtime, { ...catalog, query });
-      lines.push("", chalk.bold(`Models matching ${JSON.stringify(query)}`));
-      this.appendAgentModelChoices(lines, matches, summary, 10, "refine the query");
-      if (matches.length === 0) {
-        lines.push(chalk.dim("  no matches"));
-      }
-      return lines;
+    const slash = target.indexOf("/");
+    const provider = findAgentProvider(runtime, slash < 0 ? target : target.slice(0, slash));
+    const id = target.slice(slash + 1);
+    if (slash >= 0 && (!id || slash === 0)) throw new ShellParseError("Usage: /model <provider>/<model>");
+    if (slash > 0 && !provider) {
+      throw new ShellParseError(`Unknown provider "${sanitizeTerminalText(target.slice(0, slash))}". Use /model to search.`);
+    }
+    const exact = slash > 0 && provider && (runtime.getModel(provider.id, id)
+      || (provider.id === "openrouter" && id.includes("/")));
+    if (exact) {
+      target = `${provider.id}/${id}`;
+    } else if (dialog) {
+      // A partial ID (e.g. openai/gpt-6.3) is a search, never a silent substitution.
+      target = await pickModel(runtime, dialog, current, provider?.id,
+        provider ? (slash > 0 ? id : undefined) : target);
+    } else if (slash < 0) {
+      const choices = target
+        ? listAgentModels(runtime, { provider: provider?.id, query: provider ? undefined : target, includeUnauthenticated: true })
+          .map(m => `${m.provider}/${m.id}`)
+        : listAgentProviders(runtime).map(p => p.id);
+      this.writeLines([current ?? "Choose a model with /model <provider>/<model>", ...choices]);
+      return;
     }
 
-    const providers = listAgentProviders(runtime, { featuredOnly: true });
-    lines.push("", chalk.bold("Providers"));
-    if (providers.length === 0) {
-      lines.push(chalk.dim("  no providers in the catalog"));
-    } else {
-      for (const choice of providers) {
-        lines.push(this.formatAgentProviderChoice(choice));
-      }
-      lines.push(chalk.dim("  Other providers: /login <id> or /model <id>"));
-      if (providers.some((choice) => !choice.authenticated)) {
-        lines.push(chalk.dim("  Use /login <provider> to save your API key for that provider."));
-      }
-    }
-
-    const suggestions = recommendAgentModels(runtime, featuredCatalog);
-    lines.push("", chalk.bold("Suggestions"));
-    this.appendAgentModelChoices(lines, suggestions, summary);
-    if (suggestions.length === 0) {
-      lines.push(chalk.dim("  no models in the catalog"));
-    } else {
-      lines.push(chalk.dim("  Use /model <provider> to list models, /model <query> to search"));
-    }
-    return lines;
-  }
-
-  private appendAgentModelChoices(
-    lines: string[],
-    models: readonly AgentModelChoice[],
-    summary: AgentModelSummary | undefined,
-    limit?: number,
-    moreHint?: string,
-  ): void {
-    const shown = limit ? models.slice(0, limit) : models;
-    for (const model of shown) {
-      lines.push(this.formatAgentModelChoice(model, summary));
-    }
-    if (limit && models.length > shown.length) {
-      const hint = moreHint ? ` — ${moreHint}` : "";
-      lines.push(chalk.dim(`  … ${models.length - shown.length} more${hint}`));
-    }
-  }
-
-  private formatAgentProviderChoice(provider: AgentProviderChoice): string {
-    const displayName = provider.name !== provider.id ? `  ${provider.name}` : "";
-    const auth = provider.authenticated ? "" : chalk.dim("  auth required");
-    return `  ${accent(provider.id)}${displayName}${auth}`;
-  }
-
-  private formatAgentModelChoice(
-    model: AgentModelChoice,
-    summary: { provider: string; model: string } | undefined,
-  ): string {
-    const active = summary?.provider === model.provider && summary?.model === model.id;
-    const displayName = model.name !== model.id ? `  ${model.name}` : "";
-    const auth = model.authenticated ? "" : chalk.dim("  auth required");
-    return `  ${accent(`${model.provider}/${model.id}`)}${displayName}${active ? chalk.dim(" (active)") : ""}${auth}`;
+    const split = target.indexOf("/");
+    const selected = target.slice(0, split);
+    if (dialog && !runtime.hasConfiguredAuth(selected)) await connect(selected);
+    const result = setAgentModel(runtime, this.env, selected, target.slice(split + 1));
+    this.selection = result.selection;
+    const note = result.adjustedThinking ? " · adjusted for this model" : "";
+    this.io.write(`${successMark()} Agent model: ${sanitizeTerminalText(target)} (thinking ${result.selection.thinking}${note}).\n`);
   }
 
   private async handleSlash(command: ParsedSlashCommand): Promise<ShellLineAction> {
@@ -729,88 +626,20 @@ export class TunedTensorShellSession {
         this.writeLines(renderMachinePanel(usage, await this.readContext(), { columns: this.columns(), detailed: true }));
         return "continue";
       }
-      case "palette":
-        this.io.write(helpText(this.mode, undefined, true));
-        return "continue";
       case "help":
         this.io.write(helpText(this.mode, command.args.join(" ") || undefined));
         return "continue";
       case "status":
         assertNoArgs("status", command.args);
-        this.writeLines(styleDetailLines(formatShellStatus(await this.readContext())));
-        return "continue";
-      case "context":
-        assertNoArgs("context", command.args);
         this.writeLines(styleDetailLines(formatShellContext(await this.readContext())));
         return "continue";
-      case "model": {
-        const runtime = await this.requireAgentModelRuntime();
-        if (command.args.length === 0) {
-          this.writeLines(this.renderAgentModel(runtime));
-          return "continue";
-        }
-        if (command.args.length !== 1) {
-          throw new ShellParseError("Usage: /model [<query> | <provider> | <provider>/<model>]");
-        }
-        const target = command.args[0]!;
-        const slash = target.indexOf("/");
-        if (slash <= 0) {
-          this.writeLines(this.renderAgentModel(runtime, target));
-          return "continue";
-        }
-        if (slash === target.length - 1) {
-          throw new ShellParseError(
-            "Usage: /model <provider>/<model>, e.g. /model anthropic/claude-sonnet-4-5",
-          );
-        }
-        const provider = target.slice(0, slash);
-        const model = target.slice(slash + 1);
-        const result = setAgentModel(runtime, this.env, provider, model);
-        this.selection = result.selection;
-        const note = result.adjustedThinking
-          ? ` — thinking set to ${result.selection.thinking} for this model`
-          : "";
-        this.io.write(
-          `${successMark()} Agent model: ${result.selection.provider}/${result.selection.model} (thinking ${result.selection.thinking})${note}.\n`,
-        );
-        return "continue";
-      }
+      case "model":
       case "login": {
-        const runtime = await this.requireAgentModelRuntime();
-        if (command.args.length > 1) {
-          throw new ShellParseError("Usage: /login [<provider>]");
+        if (this.io.withModelDialog) {
+          await this.io.withModelDialog(dialog => this.configureAgent(command, dialog));
+        } else {
+          await this.configureAgent(command);
         }
-        let providerId = command.args[0]?.trim();
-        if (!providerId) {
-          const providers = listAgentProviders(runtime, { featuredOnly: true });
-          if (providers.length === 0) {
-            throw new ShellParseError("No providers in the catalog.");
-          }
-          this.writeLines([
-            "",
-            chalk.bold("Providers"),
-            ...providers.map((choice) => this.formatAgentProviderChoice(choice)),
-            chalk.dim("  Other providers: /login <id>"),
-          ]);
-          if (!this.io.promptLine) {
-            throw new ShellParseError("Usage: /login <provider>");
-          }
-          providerId = (await this.io.promptLine("Provider: ")).trim();
-          if (!providerId) {
-            throw new ShellParseError("Usage: /login <provider>");
-          }
-        }
-        const provider = findAgentProvider(runtime, providerId);
-        if (!provider) {
-          throw new ShellParseError(unknownAgentProviderMessage(providerId));
-        }
-        if (!this.io.promptSecret) {
-          throw new ShellParseError("Provider login needs an interactive tt session.");
-        }
-        const label = provider.name !== provider.id ? provider.name : provider.id;
-        const apiKey = await this.io.promptSecret(`${label} API key: `);
-        const result = await loginAgentProvider(runtime, provider.id, apiKey);
-        this.io.write(`${successMark()} Saved ${result.provider} credentials. Chat and /model can use this provider now.\n`);
         return "continue";
       }
       case "clear":
@@ -1009,35 +838,10 @@ export async function startInteractiveShell(
 
   let readline: Interface | undefined;
   const terminalInput = input as RawModeInput;
-  const withPrompt = async (
-    message: string,
-    prompt: (
-      message: string,
-      input: NodeJS.ReadableStream,
-      output: NodeJS.WritableStream,
-    ) => Promise<string>,
-  ): Promise<string> => {
-    // pause() is not enough: the nested prompt must also detach stdin
-    // keypress listeners or each key is applied twice (op → oopp).
-    readline?.pause();
-    const restoreRawMode = terminalInput.isRaw === true
-      && typeof terminalInput.setRawMode === "function";
-    if (restoreRawMode) terminalInput.setRawMode!(false);
-    try {
-      return await prompt(message, input, output);
-    } finally {
-      if (restoreRawMode) terminalInput.setRawMode!(true);
-      readline?.resume();
-    }
-  };
   const io: ShellSessionIO = {
     ...streamIO(output, error),
-    async promptLine(message) {
-      return await withPrompt(message, promptVisibleInput);
-    },
-    async promptSecret(message) {
-      return await withPrompt(message, promptHiddenInput);
-    },
+    withModelDialog: streamIsTTY(input) && streamIsTTY(output)
+      ? terminalModelDialog(input, output) : undefined,
   };
   const foregroundRunner: ShellCommandRunner = (request) =>
     withForegroundSignalHandoff(

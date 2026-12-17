@@ -11,7 +11,6 @@ import { registerUpgradeCommand } from "./commands/upgrade.js";
 import {
   discoverShellContext,
   formatShellContext,
-  formatShellStatus,
 } from "./shell-context.js";
 
 export function childEnvironment(
@@ -62,14 +61,34 @@ export function registerCommandTree(program: Command, version: string, runtime: 
     stdout: runtime.stdout ?? process.stdout,
     stderr: runtime.stderr ?? process.stderr,
   });
-  const commands = program.command("commands").description("List public commands and contracts for the installed CLI");
+  const commands = program.command("commands").description("List commands and their options");
   const describe = async (path?: string) => {
-    const { describeCommands } = await import("./command-catalog.js");
+    const { describeCommands, isCommandAlias } = await import("./command-catalog.js");
     const result = describeCommands(version, path);
     const output = runtime.stdout ?? process.stdout;
     if (isJsonMode()) output.write(JSON.stringify(result, null, 2) + "\n");
     else if ("command" in result) output.write([result.command.usage, result.command.description, ...result.command.options].join("\n") + "\n");
-    else output.write(result.commands.map(entry => entry.path + "  " + entry.description).join("\n") + "\n");
+    else {
+      const groups = new Map<string, string[]>();
+      for (const entry of result.commands) {
+        if (isCommandAlias(entry.path)) continue;
+        const [root, subcommand] = entry.path.split(" ") as [string, string?];
+        if (!groups.has(root)) groups.set(root, []);
+        if (subcommand) groups.get(root)!.push(subcommand);
+      }
+      const columns = (output as NodeJS.WriteStream).columns || 80;
+      for (const [root, commands] of groups) {
+        const description = program.commands.find(command => command.name() === root)?.description();
+        const rows = [""];
+        for (const command of commands) {
+          const line = rows.at(-1)!;
+          if (line && line.length + command.length + 14 > columns) rows.push(command);
+          else rows[rows.length - 1] = line ? `${line}  ${command}` : command;
+        }
+        output.write(`${chalk.bold(root.padEnd(12))}${rows.join("\n            ") || description}\n`);
+      }
+      output.write("\nUse tt <command> --help for options.\n");
+    }
   };
   commands.action(() => describe());
   commands.command("describe <path...>").description("Show the contract for an exact command path")
@@ -89,7 +108,7 @@ export function registerCommandTree(program: Command, version: string, runtime: 
 
   program
     .command("status")
-    .description("Show local and project context")
+    .description("Show the project, models and latest run")
     .action(async () => {
       const root = program.opts<{ color?: boolean }>();
       const context = await discoverShellContext({
@@ -101,9 +120,7 @@ export function registerCommandTree(program: Command, version: string, runtime: 
         output.write(`${JSON.stringify({ context }, null, 2)}\n`);
         return;
       }
-      output.write(`${chalk.bold.hex("#8B5CF6")("Tuned Tensor status")}\n`);
-      output.write(`${formatShellStatus(context).join("\n")}\n\n`);
-      output.write(`${chalk.bold("Context")}\n`);
+      output.write(`${chalk.bold("Tuned Tensor status")}\n`);
       output.write(`${formatShellContext(context).join("\n")}\n`);
     });
 
@@ -116,13 +133,11 @@ export function registerCommandTree(program: Command, version: string, runtime: 
     "after",
     `
 Examples:
-  tt                     Open the conversational terminal (TTY only)
-  tt hardware
-  tt doctor tunedtensor.json
-  tt pipeline run --spec tunedtensor.json --dry-run
-  tt serve active
-  tt runs list
-  tt agent configure --provider openrouter --model <model>
+  tt                         Chat or run commands
+  tt init                    Create a project
+  tt pipeline run --dry-run  Preview training
+  tt pipeline run            Train and evaluate
+  tt runs list               Inspect results
 `,
   );
 

@@ -41,6 +41,7 @@ import { readHardwareSnapshot } from "../local-runtime/hardware-snapshot.js";
 import { ensureDatasetCached } from "../local-runtime/dataset-prefetch.js";
 import { applySpecLock, enforceSpecLock, readSpecLock } from "../local-runtime/assets.js";
 
+import { withCooking } from "../cooking.js";
 import { createRunConsoleReporter } from "../local-runtime/console-reporter.js";
 
 const DEFAULT_PIPELINE_FILE = "tunedtensor.pipeline.json";
@@ -136,10 +137,10 @@ function printDecisionSummary(result: Awaited<ReturnType<typeof runDecisionPipel
 }
 
 export function registerPipelineCommands(parent: Command): void {
-  const pipeline = parent.command("pipeline").description("Create, validate, dry-run, run, and start background runs of ordered pipeline recipes");
+  const pipeline = parent.command("pipeline").description("Plan, run and monitor training");
 
   pipeline.command("init")
-    .description("Write a canonical v1 pipeline recipe")
+    .description("Create a standalone pipeline recipe")
     .option("-f, --file <path>", "Legacy standalone recipe output (default: embed in tunedtensor.json)")
     .option("--engine <engine>", "adapter (default) or foundation")
     .option("--spec <path>", "Foundation spec whose hyperparameters stamp the DAG")
@@ -185,7 +186,7 @@ export function registerPipelineCommands(parent: Command): void {
     });
 
   pipeline.command("migrate")
-    .description("Move legacy configuration into tunedtensor.json, retaining .bak copies")
+    .description("Migrate legacy settings and keep .bak copies")
     .option("--spec <path>", "Local behavior spec", DEFAULT_SPEC_FILE)
     .action(async (options: { spec: string }) => {
       const result = await migrateProjectWorkflow(resolve(options.spec));
@@ -194,7 +195,7 @@ export function registerPipelineCommands(parent: Command): void {
     });
 
   pipeline.command("validate")
-    .description("Validate a pipeline without any execution or transfer")
+    .description("Check the pipeline without running it")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
     .option("--spec <path>", "Local behavior spec to validate and plan against", DEFAULT_SPEC_FILE)
     .action(async (options: { file?: string; spec: string }, command: Command) => {
@@ -214,7 +215,7 @@ export function registerPipelineCommands(parent: Command): void {
     });
 
   pipeline.command("plan")
-    .description("Resolve step targets and required artifact transfers")
+    .description("Show steps, targets and transfers")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
     .option("--spec <path>", "Local behavior spec to validate and plan against", DEFAULT_SPEC_FILE)
     .option("--only <ids>", "Comma-separated step IDs to include")
@@ -225,7 +226,7 @@ export function registerPipelineCommands(parent: Command): void {
     });
 
   pipeline.command("run")
-    .description("Run an ordered local pipeline, or safely preview any pipeline")
+    .description("Run training or preview it with --dry-run")
     .option("--dry-run", "Resolve and display only; never execute or transfer")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
     .option("--spec <path>", "Local behavior spec", DEFAULT_SPEC_FILE)
@@ -261,28 +262,29 @@ export function registerPipelineCommands(parent: Command): void {
         throw new Error(`Step "${remote.id}" targets cloud execution. Pipeline execution requires local targets; set targets to local and configure runtime.gpu in tunedtensor.json to use your AWS instance.`);
       }
       if (!input) throw new Error("Pipeline execution requires a behavior spec. Pass --spec tunedtensor.json.");
+      const animate = !isJsonMode() && !options.quiet && !options.verbose && Boolean(process.stdout.isTTY);
       if (input.kind === "foundation-spec") {
-        const result = await runFoundationPipeline({
+        const result = await withCooking(animate, () => runFoundationPipeline({
           spec: input.spec,
           plan,
           specPath: resolve(options.spec),
           ...(options.output || options.resume ? { outputDir: resolve(options.resume ?? options.output!) } : {}),
           resume: Boolean(options.resume),
           gpu: config.gpu,
-        });
+        }));
         if (isJsonMode()) return printJson({ ...result, spec });
         printSuccess(`Foundation pipeline completed. Report: ${result.report_path}`);
         return;
       }
       if (input.kind === "decision-spec") {
         if (options.resume) throw new Error("--resume is only valid for foundation pipelines.");
-        const result = await runDecisionPipeline({
+        const result = await withCooking(animate, write => runDecisionPipeline({
           spec: input.spec,
           plan,
           specPath: resolve(options.spec),
           ...(options.output ? { outputDir: resolve(options.output) } : {}),
-          onProgress: isJsonMode() ? undefined : (message) => console.error(message),
-        });
+          onProgress: isJsonMode() || options.quiet ? undefined : message => write(message + "\n"),
+        }));
         if (isJsonMode()) return printJson({ ...result, spec });
         printDecisionSummary(result);
         return;
@@ -295,19 +297,21 @@ export function registerPipelineCommands(parent: Command): void {
         ...(plan.name ? { name: plan.name } : {}),
         steps: plan.steps.map(({ transfers: _transfers, ...step }) => step) as LocalPipeline["steps"],
       };
-      // Download a missing dataset before starting the recorded pipeline.
-      const reporter = options.quiet ? undefined : createRunConsoleReporter({ verbose: options.verbose });
-      // The spec's lock pins dataset revisions and file digests (tunedtensor.lock.json).
-      const lock = spec ? await readSpecLock(spec.path) : undefined;
-      const { request } = await ensureDatasetCached({ request: applySpecLock(input.request, lock), config, reporter });
-      if (spec) await enforceSpecLock({ specPath: spec.path, request, config, reporter });
-      const result = await runLocalPipeline({
-        request,
-        config,
-        pipeline: localPipeline,
-        ...(input.kind === "spec" ? { projectSpec: input.spec } : {}),
-        ...(spec ? { specFile: { path: spec.path, sha256: spec.sha256 } } : {}),
-        ...(reporter ? { reporter } : {}),
+      const result = await withCooking(animate, async write => {
+        // Download a missing dataset before starting the recorded pipeline.
+        const reporter = options.quiet ? undefined : createRunConsoleReporter({ verbose: options.verbose, write, compact: animate });
+        // The spec's lock pins dataset revisions and file digests (tunedtensor.lock.json).
+        const lock = spec ? await readSpecLock(spec.path) : undefined;
+        const { request } = await ensureDatasetCached({ request: applySpecLock(input.request, lock), config, reporter });
+        if (spec) await enforceSpecLock({ specPath: spec.path, request, config, reporter });
+        return runLocalPipeline({
+          request,
+          config,
+          pipeline: localPipeline,
+          ...(input.kind === "spec" ? { projectSpec: input.spec } : {}),
+          ...(spec ? { specFile: { path: spec.path, sha256: spec.sha256 } } : {}),
+          ...(reporter ? { reporter } : {}),
+        });
       });
       if (!isJsonMode()) {
         console.error(`Run ${result.request.run_id}: \`tt runs audit ${result.request.run_id}\` verifies its record and shows timing and provenance.`);
@@ -327,7 +331,7 @@ function registerBackgroundRunCommands(pipeline: Command): void {
   const store = () => createBackgroundRunStore(backgroundRunsRoot());
 
   pipeline.command("start")
-    .description("Start a real run in the background with an audit record; check it with tt pipeline status")
+    .description("Start a background run with an audit record")
     .requiredOption("--reason <text>", "Why this run is being done (kept in its audit record)")
     .option("--spec <path>", "Local behavior spec", DEFAULT_SPEC_FILE)
     .action(async (options: { reason: string; spec: string }) => {
@@ -376,7 +380,7 @@ function registerBackgroundRunCommands(pipeline: Command): void {
     });
 
   pipeline.command("status")
-    .description("Show a background run's record, audit-chain check and recent log lines")
+    .description("Check a background run and its audit log")
     .argument("<id>", "Background run ID or prefix")
     .option("--lines <n>", "Log lines to show", "20")
     .action(async (id: string, options: { lines: string }) => {

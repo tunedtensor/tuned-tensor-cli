@@ -74,7 +74,7 @@ async function createDefaultAgentClient(
   const selection = getAgentSelection(env);
   if (!selection) {
     throw new Error(
-      "The local agent is not configured. Use /login and /model to choose your own model provider. Workflow commands need no agent.",
+      "The agent is not configured. Use /model to choose a model and sign in. Workflow commands need no agent.",
     );
   }
   const { createLocalAgentClient } = await import("./local-agent-client.js");

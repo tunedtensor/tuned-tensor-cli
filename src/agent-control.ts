@@ -1,9 +1,8 @@
+import { fuzzyFilter } from "@earendil-works/pi-tui";
 import {
-  persistProviderApiKey,
   thinkingLevels,
   resolveAgentModel,
   resolveAgentModelDefinition,
-  unknownAgentProviderMessage,
   type AgentModelRuntime,
 } from "./agent-model.js";
 import {
@@ -20,30 +19,15 @@ import {
  * over these functions.
  */
 
-/** Providers shown in `/login` and `/model` so onboarding stays short. */
+/** Prioritize common providers without restricting the catalog. */
 export const FEATURED_AGENT_PROVIDERS = [
   "openai",
   "openrouter",
 ] as const;
 
-/** Explicit `/model` suggestions. First matching catalog id wins. */
-export const RECOMMENDED_AGENT_MODELS = [
-  { provider: "openai", ids: ["gpt-5.6-sol"] },
-  { provider: "openrouter", ids: ["anthropic/claude-sonnet-5"] },
-] as const;
-
 const FEATURED_PROVIDER_INDEX = new Map<string, number>(
   FEATURED_AGENT_PROVIDERS.map((id, index) => [id, index]),
 );
-
-function isFeaturedProvider(id: string): boolean {
-  return FEATURED_PROVIDER_INDEX.has(id);
-}
-
-export interface ListAgentProvidersOptions {
-  /** Limit the list to the onboarding providers. */
-  featuredOnly?: boolean;
-}
 
 export interface AgentProviderChoice {
   id: string;
@@ -91,38 +75,17 @@ export interface ListAgentModelsOptions {
   query?: string;
   /** Cap the returned list after relevance/alphabetic ordering. */
   limit?: number;
-  /** Limit the list to the onboarding providers. */
-  featuredOnly?: boolean;
 }
 
 function modelKey(model: { provider: string; id: string }): string {
   return `${model.provider}/${model.id}`;
 }
 
-function modelRelevance(
-  model: AgentModelChoice,
-  query: string,
-): number | undefined {
-  const q = query.trim().toLowerCase();
-  if (!q) return undefined;
-  const fullId = modelKey(model).toLowerCase();
-  const bareId = model.id.toLowerCase();
-  const name = model.name.toLowerCase();
-  if (fullId === q || bareId === q) return 0;
-  if (fullId.startsWith(q)) return 1;
-  if (bareId.startsWith(q)) return 2;
-  if (fullId.includes(q)) return 3;
-  if (name.includes(q)) return 4;
-  return undefined;
-}
-
 export function listAgentProviders(
   runtime: AgentModelRuntime,
-  options: ListAgentProvidersOptions = {},
 ): AgentProviderChoice[] {
   return runtime
     .getProviders()
-    .filter((provider) => !options.featuredOnly || isFeaturedProvider(provider.id))
     .map((provider): AgentProviderChoice => ({
       id: provider.id,
       name: provider.name ?? provider.id,
@@ -152,11 +115,13 @@ export function listAgentModels(
   runtime: AgentModelRuntime,
   options: ListAgentModelsOptions = {},
 ): AgentModelChoice[] {
-  let models: AgentModelChoice[] = runtime
-    .getModels(options.provider)
+  const available = runtime.getAvailableSnapshot?.();
+  const catalog = available && !options.includeUnauthenticated
+    ? available.filter(model => !options.provider || model.provider === options.provider)
+    : runtime.getModels(options.provider);
+  let models: AgentModelChoice[] = catalog
     .filter((model) =>
       (options.includeUnauthenticated || runtime.hasConfiguredAuth(model.provider))
-      && (!options.featuredOnly || isFeaturedProvider(model.provider))
     )
     .map((model): AgentModelChoice => ({
       provider: model.provider,
@@ -166,46 +131,14 @@ export function listAgentModels(
       thinking: thinkingLevels(model).some(level => level !== "off"),
     }));
 
-  const query = options.query?.trim().toLowerCase();
-  if (query) {
-    const scored: Array<{ model: AgentModelChoice; score: number }> = [];
-    for (const model of models) {
-      const score = modelRelevance(model, query);
-      if (score !== undefined) scored.push({ model, score });
-    }
-    scored.sort((left, right) =>
-      left.score - right.score
-      || modelKey(left.model).localeCompare(modelKey(right.model))
-    );
-    models = scored.map((entry) => entry.model);
-  } else {
-    models.sort((left, right) => modelKey(left).localeCompare(modelKey(right)));
+  models.sort((left, right) => modelKey(left).localeCompare(modelKey(right)));
+  if (options.query) {
+    models = fuzzyFilter(models, options.query, model => `${modelKey(model)} ${model.name}`);
   }
-
   if (options.limit !== undefined && options.limit > 0) {
     models = models.slice(0, options.limit);
   }
   return models;
-}
-
-/** The two onboarding model picks, if they exist in the catalog. */
-export function recommendAgentModels(
-  runtime: AgentModelRuntime,
-  options: Pick<ListAgentModelsOptions, "includeUnauthenticated"> = {},
-): AgentModelChoice[] {
-  const models = listAgentModels(runtime, {
-    includeUnauthenticated: options.includeUnauthenticated ?? true,
-  });
-  const picks: AgentModelChoice[] = [];
-  for (const recommendation of RECOMMENDED_AGENT_MODELS) {
-    const match = recommendation.ids
-      .map((id) => models.find((model) =>
-        model.provider === recommendation.provider && model.id === id
-      ))
-      .find((model) => model !== undefined);
-    if (match) picks.push(match);
-  }
-  return picks;
 }
 
 export function describeAgentModel(
@@ -214,7 +147,7 @@ export function describeAgentModel(
 ): AgentModelSummary | undefined {
   const selection = getAgentSelection(env);
   if (!selection) return undefined;
-  const resolved = resolveAgentModelDefinition(runtime, selection);
+  const resolved = resolveAgentModelDefinition(runtime, selection, true);
   const providerName = runtime
     .getProviders()
     .find((provider) => provider.id === selection.provider)?.name;
@@ -223,30 +156,10 @@ export function describeAgentModel(
     providerName,
     model: selection.model,
     modelName: resolved.model.name,
-    thinking: selection.thinking,
+    thinking: resolved.thinking,
     authenticated: runtime.hasConfiguredAuth(selection.provider),
     supportsThinking: thinkingLevels(resolved.model).some(level => level !== "off"),
   };
-}
-
-export async function loginAgentProvider(
-  runtime: AgentModelRuntime,
-  provider: string,
-  apiKey: string,
-): Promise<{ provider: string }> {
-  const choice = findAgentProvider(runtime, provider);
-  if (!choice) {
-    throw new Error(unknownAgentProviderMessage(provider));
-  }
-  const key = apiKey.trim();
-  if (!key) {
-    throw new Error("API key cannot be empty.");
-  }
-  persistProviderApiKey(choice.id, key);
-  if (typeof runtime.setRuntimeApiKey === "function") {
-    await runtime.setRuntimeApiKey(choice.id, key);
-  }
-  return { provider: choice.id };
 }
 
 export function setAgentModel(
@@ -265,12 +178,11 @@ export function setAgentModel(
   }
 
   const requested = { provider, model, thinking: requestedThinking };
-  const { thinking, model: selected } = resolveAgentModelDefinition(runtime, requested, options.adjustThinking ?? true);
+  const { thinking, model: selected } = resolveAgentModel(runtime, requested, options.adjustThinking ?? true);
   if (selected.contextWindow !== undefined && selected.contextWindow < 8192) {
     throw new Error("TT chat needs at least 8192 tokens for tools and replies. Check the endpoint and models.json contextWindow.");
   }
   const selection = { provider, model, thinking };
-  resolveAgentModel(runtime, selection);
   updateConfig({ agent: selection });
   return { selection, adjustedThinking: thinking !== requestedThinking };
 }

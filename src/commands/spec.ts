@@ -59,7 +59,7 @@ export async function reviewSpec(workspaceRoot: string, operation = "show", spec
 }
 
 export function registerSpecCommands(program: Command, cwd: string) {
-  program.command("spec").description("Review the spec document, changes and history. Use pipeline validate for project settings")
+  program.command("spec").description("Read the spec, changes and history")
     .argument("[operation]", `${SPEC_OPERATIONS.join(", ")}, or a section (${SPEC_SECTIONS.join(", ")})`, "show")
     .argument("[path]", "Workspace-relative tunedtensor.json", "tunedtensor.json")
     .action(async (operation: string, path: string) => {
