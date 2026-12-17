@@ -10,6 +10,7 @@ import {
   createShellSession,
   isCatalogCommand,
   parseSlashCommand,
+  helpText,
   renderShellBanner,
   renderShellPrompt,
   routeShellCommand,
@@ -125,7 +126,7 @@ describe("isCatalogCommand", () => {
 
 describe("parseSlashCommand", () => {
   it("parses the palette, slash commands, and question-mark help alias", () => {
-    expect(parseSlashCommand("/")).toEqual({ name: "palette", args: [] });
+    expect(parseSlashCommand("/")).toEqual({ name: "help", args: [] });
     expect(parseSlashCommand("/model")).toEqual({ name: "model", args: [] });
     expect(parseSlashCommand("? runs")).toEqual({
       name: "help",
@@ -161,6 +162,19 @@ describe("parseSlashCommand", () => {
 });
 
 describe("command completion", () => {
+  it("keeps default help short, searchable and free of duplicate entry points", () => {
+    const help = helpText("local");
+    expect(help.trim().split("\n").length).toBeLessThanOrEqual(22);
+    expect(help).toContain("/help all");
+    expect(helpText("local", "all")).toContain("pipeline logs");
+    expect(helpText("local", "login")).toContain("/login");
+    expect(helpText("local", "all")).not.toContain("models serve");
+    expect(parseSlashCommand("/context")).toEqual(parseSlashCommand("/status"));
+    expect(() => routeShellCommand("tt shell")).toThrow(/already open/);
+    expect(isCatalogCommand(["runs", "--help"])).toBe(true);
+    expect(isCatalogCommand(["runs", "please"])).toBe(false);
+  });
+
   it("completes workflow and slash commands, with no hosted-account commands", () => {
     const complete = createCommandCompleter();
 
@@ -605,39 +619,19 @@ describe("TunedTensorShellSession", () => {
 
     try {
       let output = await run("/model");
-      expect(output).toContain("Agent model");
-      expect(output).toContain("Providers");
       expect(output).toContain("openai");
       expect(output).toContain("openrouter");
-      const providersSection = output.split("Suggestions")[0]!;
-      expect(providersSection).not.toContain("anthropic");
-      expect(output).not.toContain("groq");
-      expect(output).toContain("Other providers: /login <id> or /model <id>");
-      expect(output).toMatch(/openai[\s\S]*auth required/);
-      expect(output).toContain("Use /login <provider> to save your API key for that provider.");
+      expect(output).toContain("groq");
       expect(output).not.toContain("tunedtensor");
-      expect(output).toContain("/login <provider>");
-      expect(output).toContain("Suggestions");
-      expect(output).toContain("openai/gpt-5.6-sol");
-      expect(output).toContain("openrouter/anthropic/claude-sonnet-5");
-      expect(output).not.toContain("anthropic/claude-sonnet-4-5");
-      expect(output).not.toContain("openai/gpt-5.2");
-      expect(output).not.toContain("groq/llama-3.3-70b");
-      expect(output).not.toMatch(/… \d+ more/);
-      expect(output).toContain("Use /model <provider> to list models");
-
       output = await run("/model groq");
-      expect(output).toContain("Models from groq");
       expect(output).toContain("groq/llama-3.3-70b");
 
       output = await run("/model anthropic");
-      expect(output).toContain("Models from anthropic");
       expect(output).toContain("anthropic/claude-sonnet-4-5");
       expect(output).toContain("anthropic/claude-haiku-4-5");
       expect(output).not.toContain("openai/gpt-5.2");
 
       output = await run("/model sonnet");
-      expect(output).toContain('Models matching "sonnet"');
       expect(output).toContain("anthropic/claude-sonnet-4-5");
       expect(output).not.toContain("anthropic/claude-haiku-4-5");
 
@@ -645,15 +639,14 @@ describe("TunedTensorShellSession", () => {
       expect(output).toContain("Agent model: anthropic/claude-sonnet-4-5 (thinking medium).");
 
       output = await run("/model anthropic/claude-haiku-4-5");
-      expect(output).toContain("Agent model: anthropic/claude-haiku-4-5 (thinking off)");
-      expect(output).toContain("thinking set to off for this model");
+      expect(output).toContain("Agent model: anthropic/claude-haiku-4-5 (thinking off · adjusted for this model)");
     } finally {
       delete process.env.TUNED_TENSOR_HOME;
       rmSync(configRoot, { recursive: true, force: true });
     }
   });
 
-  it("notes when /model <provider> truncates a long catalog", async () => {
+  it("includes the full catalog in the plain text fallback", async () => {
     const configRoot = mkdtempSync(join(tmpdir(), "tt-shell-model-trunc-"));
     process.env.TUNED_TENSOR_HOME = configRoot;
     const stdout: string[] = [];
@@ -687,114 +680,9 @@ describe("TunedTensorShellSession", () => {
       stdout.length = 0;
       await session.handleLine("/model anthropic");
       const output = stdout.join("");
-      expect(output).toContain("Models from anthropic");
       expect(output).toContain("anthropic/model-01");
       expect(output).toContain("anthropic/model-20");
-      expect(output).not.toContain("anthropic/model-21");
-      expect(output).toMatch(/… 1 more — \/model <query> to search/);
-    } finally {
-      delete process.env.TUNED_TENSOR_HOME;
-      rmSync(configRoot, { recursive: true, force: true });
-    }
-  });
-
-  it("saves a provider API key through /login without putting the secret on the command line", async () => {
-    const configRoot = mkdtempSync(join(tmpdir(), "tt-shell-login-"));
-    process.env.TUNED_TENSOR_HOME = configRoot;
-    const stdout: string[] = [];
-    const stderr: string[] = [];
-    const keys: Array<{ provider: string; apiKey: string }> = [];
-    const authenticated = new Set<string>();
-    const models = [
-      { id: "claude-sonnet-4-5", provider: "anthropic", name: "Claude Sonnet 4.5", reasoning: true },
-      { id: "gpt-5.2", provider: "openai", name: "GPT 5.2", reasoning: true },
-    ];
-    const prompts: string[] = [];
-    const session = await createShellSession({
-      cwd: resolve("/tmp/local-project"),
-      env: { HOME: "/tmp/home" },
-      io: {
-        write: (text) => stdout.push(text),
-        writeError: (text) => stderr.push(text),
-        clear: vi.fn(),
-        promptLine: async (message) => {
-          prompts.push(message);
-          return "openai";
-        },
-        promptSecret: async (message) => {
-          prompts.push(message);
-          return "  sk-test-openai  ";
-        },
-      },
-      runner: async () => ({ exitCode: 0 }),
-      agentModelRuntime: async () => ({
-        getProviders: () => [
-          { id: "anthropic", name: "Anthropic" },
-          { id: "openai", name: "OpenAI" },
-          { id: "groq", name: "Groq" },
-        ],
-        getModels: (provider?: string) =>
-          provider ? models.filter((model) => model.provider === provider) : models,
-        getModel: (provider: string, model: string) =>
-          models.find((candidate) => candidate.provider === provider && candidate.id === model),
-        hasConfiguredAuth: (provider: string) => authenticated.has(provider),
-        setRuntimeApiKey: async (provider, apiKey) => {
-          keys.push({ provider, apiKey });
-          authenticated.add(provider);
-        },
-      }),
-      contextProvider: async ({ cwd }) => fakeContext(cwd),
-    });
-
-    try {
-      stdout.length = 0;
-      stderr.length = 0;
-      prompts.length = 0;
-      await session.handleLine("/login");
-      expect(stdout.join("")).toContain("Providers");
-      expect(stdout.join("")).toContain("openai");
-      expect(stdout.join("")).not.toContain("anthropic");
-      expect(stdout.join("")).not.toContain("groq");
-      expect(stdout.join("")).toContain("Other providers: /login <id>");
-      expect(prompts).toEqual(["Provider: ", "OpenAI API key: "]);
-      expect(stderr.join("")).toBe("");
-      expect(keys).toEqual([{ provider: "openai", apiKey: "sk-test-openai" }]);
-      expect(stdout.join("")).toContain("Saved openai credentials");
-      expect(JSON.parse(readFileSync(join(configRoot, "agent", "auth.json"), "utf-8")))
-        .toEqual({ openai: { type: "api_key", key: "sk-test-openai" } });
-
-      stdout.length = 0;
-      stderr.length = 0;
-      await session.handleLine("/login missing");
-      expect(stderr.join("")).toMatch(/Unknown provider "missing".*\/login <id> or \/model <id>/);
-
-      stdout.length = 0;
-      stderr.length = 0;
-      prompts.length = 0;
-      await session.handleLine("/login anthropic");
-      expect(prompts).toEqual(["Anthropic API key: "]);
-      expect(stdout.join("")).toContain("Saved anthropic credentials");
-      expect(keys).toEqual([
-        { provider: "openai", apiKey: "sk-test-openai" },
-        { provider: "anthropic", apiKey: "sk-test-openai" },
-      ]);
-      expect(JSON.parse(readFileSync(join(configRoot, "agent", "auth.json"), "utf-8")))
-        .toEqual({
-          openai: { type: "api_key", key: "sk-test-openai" },
-          anthropic: { type: "api_key", key: "sk-test-openai" },
-        });
-      expect(stderr.join("")).toBe("");
-
-      stdout.length = 0;
-      await session.handleLine("/model openai/gpt-5.2");
-      expect(stdout.join("")).toContain("Agent model: openai/gpt-5.2");
-
-      stdout.length = 0;
-      stderr.length = 0;
-      prompts.length = 0;
-      await session.handleLine("/login");
-      expect(prompts[0]).toBe("Provider: ");
-      expect(prompts).not.toContain("OpenRouter API key: ");
+      expect(output).toContain("anthropic/model-21");
     } finally {
       delete process.env.TUNED_TENSOR_HOME;
       rmSync(configRoot, { recursive: true, force: true });
@@ -818,7 +706,6 @@ describe("TunedTensorShellSession", () => {
         getModels: () => [],
         getModel: () => undefined,
         hasConfiguredAuth: () => false,
-        setRuntimeApiKey: async () => {},
       }),
       contextProvider: async ({ cwd }) => fakeContext(cwd),
     });

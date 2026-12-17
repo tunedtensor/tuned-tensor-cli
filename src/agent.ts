@@ -8,14 +8,13 @@ import {
   type AgentTurnContext,
   type AgentTurnResult,
 } from "./agent-client.js";
-import { tokenizeShellInput } from "./shell.js";
+import { helpText, tokenizeShellInput } from "./shell.js";
 import {
   sanitizeTerminalText,
   StreamingTerminalMarkdown,
   wrapTerminalLine,
 } from "./terminal-markdown.js";
 
-const accent = chalk.hex("#8B5CF6");
 const successMark = (): string => chalk.green("✓");
 const errorMark = (): string => chalk.red("✗");
 
@@ -53,28 +52,8 @@ function stringValue(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-function helpText(): string {
-  return [
-    accent.bold("Agent commands"),
-    "",
-    `  ${accent("/new".padEnd(22))} Start a new conversation.`,
-    `  ${accent("/threads".padEnd(22))} List recent conversations.`,
-    `  ${accent("/resume <id>".padEnd(22))} Resume a conversation by ID or prefix.`,
-    `  ${accent("/approve [id]".padEnd(22))} Approve an action left pending.`,
-    `  ${accent("/reject [id]".padEnd(22))} Reject an action left pending.`,
-    `  ${accent("/status".padEnd(22))} Show the active conversation.`,
-    `  ${accent("/clear".padEnd(22))} Clear the terminal.`,
-    `  ${accent("/exit".padEnd(22))} Exit the agent.`,
-    "",
-    chalk.dim(
-      "Everything else is sent to the laptop-local Tuned Tensor assistant; known TT commands still run directly in the shell. Proposed changes ask for approval right after the answer.",
-    ),
-    "",
-  ].join("\n");
-}
-
 function formatThread(thread: AgentThread, activeId?: string): string {
-  const active = thread.id === activeId ? accent("●") : chalk.dim("○");
+  const active = thread.id === activeId ? chalk.bold("●") : chalk.dim("○");
   const time = thread.last_message_at ?? thread.updated_at ?? thread.created_at;
   const date = new Date(time);
   const dateLabel = Number.isNaN(date.getTime())
@@ -129,7 +108,7 @@ function diffStyle(line: string): (text: string) => string {
   if (line.startsWith("+++") || line.startsWith("---")) return chalk.dim;
   if (line.startsWith("+")) return chalk.green;
   if (line.startsWith("-")) return chalk.red;
-  if (line.startsWith("@@")) return chalk.cyan;
+  if (line.startsWith("@@")) return chalk.bold;
   return (text) => text;
 }
 
@@ -330,7 +309,7 @@ export class TunedTensorAgentSession {
       wrapped.forEach((part, partIndex) => {
         if (partIndex > 0) this.io.write("\n");
         if (!this.lineOpen || partIndex > 0) {
-          const marker = this.blockStart ? `${accent("●")} ` : GUTTER;
+          const marker = this.blockStart ? `${chalk.bold("●")} ` : GUTTER;
           // Separate a new answer block from status lines above it.
           if (this.blockStart && this.wroteInTurn) this.io.write("\n");
           this.blockStart = false;
@@ -717,7 +696,7 @@ export class TunedTensorAgentSession {
 
     switch (command) {
       case "help":
-        this.options.io.write(helpText());
+        this.options.io.write(helpText("local", args.join(" ")));
         return "continue";
       case "new":
         if (args.length > 0) throw new Error("/new does not accept arguments.");

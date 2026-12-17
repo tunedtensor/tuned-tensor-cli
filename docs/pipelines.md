@@ -5,6 +5,11 @@ optional `gpu` configuration moves its GPU processes to your AWS instance.
 The portable document contract lives in `@tuned-tensor/pipeline-contract`. The
 CLI adds execution planning (step selection) on top of it.
 
+During a foreground `tt pipeline run`, ten seconds without progress brings up
+the **Cooking…** animation and elapsed time. The next update clears it.
+Dry runs, background jobs, JSON, redirected output, `--quiet` and `--verbose`
+skip the animation. Use `--no-color` to keep regular progress without motion.
+
 Three local engines share that document version:
 
 - **Adapter** (default): LoRA SFT on a certified Hugging Face checkpoint.

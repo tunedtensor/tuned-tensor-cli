@@ -30,6 +30,8 @@ Free and open source (Apache-2.0). No account, sign-in, hosted service or usage 
   spec, finds Hugging Face models and datasets, and prepares runs. Nothing is
   written or started until you approve it. Bring your own model provider
   (OpenRouter, OpenAI, Anthropic, or a local endpoint such as Ollama).
+  Open `/model` to search and sign in, or `/login` to browse providers.
+  See [connecting a provider](docs/agent.md#connecting-a-provider).
 
 ## What can you train?
 

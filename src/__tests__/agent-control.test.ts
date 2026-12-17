@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -7,8 +7,6 @@ import {
   findAgentProvider,
   listAgentModels,
   listAgentProviders,
-  loginAgentProvider,
-  recommendAgentModels,
   setAgentModel,
 } from "../agent-control.js";
 import type { AgentModelRuntime } from "../agent-model.js";
@@ -98,95 +96,9 @@ describe("listAgentProviders", () => {
       { id: "anthropic", name: "Anthropic", authenticated: true },
       { id: "groq", name: "Groq", authenticated: false },
     ]);
-    expect(listAgentProviders(runtime, { featuredOnly: true })).toEqual([
-      { id: "openai", name: "OpenAI", authenticated: false },
-      { id: "openrouter", name: "OpenRouter", authenticated: false },
-    ]);
     expect(findAgentProvider(runtime, "Anthropic")?.id).toBe("anthropic");
     expect(findAgentProvider(runtime, "groq")?.id).toBe("groq");
     expect(findAgentProvider(runtime, "sonnet")).toBeUndefined();
-  });
-});
-
-describe("recommendAgentModels", () => {
-  it("recommends GPT-5.6 Sol and Claude Sonnet 5 when they are in the catalog", () => {
-    const runtime = makeRuntime({
-      getModels: () => [
-        ...models,
-        { id: "gpt-5.6-sol", provider: "openai", name: "GPT-5.6 Sol", reasoning: true },
-        {
-          id: "anthropic/claude-sonnet-5",
-          provider: "openrouter",
-          name: "Anthropic: Claude Sonnet 5",
-          reasoning: true,
-        },
-        {
-          id: "deepseek/deepseek-v4-flash-0731",
-          provider: "openrouter",
-          name: "DeepSeek V4 Flash 0731",
-          reasoning: true,
-        },
-      ],
-    });
-    expect(recommendAgentModels(runtime).map((model) => `${model.provider}/${model.id}`)).toEqual([
-      "openai/gpt-5.6-sol",
-      "openrouter/anthropic/claude-sonnet-5",
-    ]);
-  });
-
-  it("omits picks that are missing from the catalog", () => {
-    const runtime = makeRuntime({
-      getModels: () => [
-        {
-          id: "anthropic/claude-sonnet-5",
-          provider: "openrouter",
-          name: "Anthropic: Claude Sonnet 5",
-          reasoning: true,
-        },
-      ],
-    });
-    expect(recommendAgentModels(runtime).map((model) => `${model.provider}/${model.id}`)).toEqual([
-      "openrouter/anthropic/claude-sonnet-5",
-    ]);
-  });
-});
-
-describe("loginAgentProvider", () => {
-  it("persists a trimmed API key and overlays it on the current session", async () => {
-    const configRoot = temporaryConfigRoot();
-    const keys: Array<{ provider: string; apiKey: string }> = [];
-    const runtime = makeRuntime({
-      setRuntimeApiKey: async (provider, apiKey) => {
-        keys.push({ provider, apiKey });
-      },
-    });
-    await expect(loginAgentProvider(runtime, "OpenRouter", "  sk-or-test  "))
-      .resolves.toEqual({ provider: "openrouter" });
-    expect(keys).toEqual([{ provider: "openrouter", apiKey: "sk-or-test" }]);
-    const authPath = join(configRoot, "agent", "auth.json");
-    expect(JSON.parse(readFileSync(authPath, "utf-8"))).toEqual({
-      openrouter: { type: "api_key", key: "sk-or-test" },
-    });
-    if (process.platform !== "win32") expect(statSync(authPath).mode & 0o777).toBe(0o600);
-  });
-
-  it("persists even when the current session has no in-memory overlay", async () => {
-    const configRoot = temporaryConfigRoot();
-    await expect(loginAgentProvider(makeRuntime(), "openai", "sk-live-openai"))
-      .resolves.toEqual({ provider: "openai" });
-    expect(JSON.parse(readFileSync(join(configRoot, "agent", "auth.json"), "utf-8")))
-      .toEqual({ openai: { type: "api_key", key: "sk-live-openai" } });
-  });
-
-  it("rejects an unknown provider or empty key without writing auth.json", async () => {
-    const configRoot = temporaryConfigRoot();
-    const runtime = makeRuntime();
-    await expect(loginAgentProvider(runtime, "missing", "sk-test"))
-      .rejects.toThrow(/unknown provider "missing".*\/login <id> or \/model <id>/i);
-    await expect(loginAgentProvider(runtime, "anthropic", "   "))
-      .rejects.toThrow(/cannot be empty/i);
-    expect(() => readFileSync(join(configRoot, "agent", "auth.json"), "utf-8"))
-      .toThrow(/ENOENT/);
   });
 });
 

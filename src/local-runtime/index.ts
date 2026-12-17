@@ -169,7 +169,7 @@ function printCommandHelp(definition: CliCommandDefinition): void {
 function printGroupHelp(command: string, group: CliCommandGroup): void {
   console.log(`Usage: tt ${command} <command> [options]\n\n${group.description}\n\nCommands:`);
   for (const [name, definition] of Object.entries(group.subcommands)) {
-    console.log(`  ${name.padEnd(16)} ${definition.description}`);
+    if (!definition.aliasFor) console.log(`  ${name.padEnd(16)} ${definition.description}`);
   }
   console.log("\nRun `tt " + command + " <command> --help` for command-specific help.");
 }

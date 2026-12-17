@@ -1,9 +1,7 @@
 import chalk from "chalk";
 import { stripVTControlCharacters } from "node:util";
 
-const accent = chalk.hex("#8B5CF6");
-/* Code spans use the lighter brand violet for readability on dark terminals. */
-const code = chalk.hex("#A78BFA");
+const code = chalk.italic;
 
 /** Remove terminal control characters while preserving normal whitespace. */
 export function sanitizeTerminalText(text: string): string {
@@ -89,12 +87,12 @@ function renderMarkdownLine(line: string, inCodeBlock: boolean): string {
 
   const bullet = line.match(/^(\s*)[-+*]\s+(.+)$/);
   if (bullet) {
-    return `${bullet[1]}${accent("•")} ${renderInlineMarkdown(bullet[2]!)}`;
+    return `${bullet[1]}${chalk.bold("•")} ${renderInlineMarkdown(bullet[2]!)}`;
   }
 
   const numbered = line.match(/^(\s*)(\d+)[.)]\s+(.+)$/);
   if (numbered) {
-    return `${numbered[1]}${accent(`${numbered[2]}.`)} ${renderInlineMarkdown(numbered[3]!)}`;
+    return `${numbered[1]}${chalk.bold(`${numbered[2]}.`)} ${renderInlineMarkdown(numbered[3]!)}`;
   }
 
   const quote = line.match(/^\s*>\s?(.*)$/);

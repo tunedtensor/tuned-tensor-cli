@@ -43,6 +43,7 @@ function elapsedLabel(milliseconds: number): string {
 export function createRunConsoleReporter(options: {
   write?: (text: string) => void;
   verbose?: boolean;
+  compact?: boolean;
   now?: () => number;
 } = {}): LocalRunReporter {
   const write = options.write ?? ((text: string) => { process.stderr.write(text); });
@@ -56,7 +57,7 @@ export function createRunConsoleReporter(options: {
     onProgress(update) { progress.update(update); },
     onEvent(event) {
       progress.interrupt();
-      write(`${stamp(formatRunEvent(event))}\n`);
+      write(`${stamp(formatRunEvent(options.compact ? { ...event, details: undefined } : event))}\n`);
     },
     onLog(log) {
       const line = sanitizeLogLine(`[tt] ${log.stage}${log.stream ? ` ${log.stream}` : ""}: ${log.message}`);

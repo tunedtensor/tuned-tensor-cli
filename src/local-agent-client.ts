@@ -204,7 +204,8 @@ export function createLocalAgentClient(options: LocalAgentClientOptions): AgentC
   const createAgent = options.createAgent ?? defaultAgent;
   const localServer = options.localServer ?? new AgentLocalServer();
   const now = () => (options.now ?? (() => new Date()))().toISOString();
-  const selected = resolveAgentModel(options.modelRuntime, options.selection);
+  // Saved settings can outlive a change in the provider’s supported levels.
+  const selected = resolveAgentModel(options.modelRuntime, options.selection, true);
   const settlingActions = new Set<string>();
 
   const persist = async (state: StoredAgentThread) => {

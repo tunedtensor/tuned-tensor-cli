@@ -8,12 +8,11 @@ import { sanitizeTerminalText, terminalWidth, wrapTerminalLine } from "./termina
  * them so people can scan a spec without reading raw JSON.
  */
 
-const accent = chalk.hex("#8B5CF6");
-const soft = chalk.hex("#A78BFA");
-const keyColor = chalk.hex("#C4B5FD");
-const stringColor = chalk.hex("#86EFAC");
-const numberColor = chalk.hex("#FCD34D");
-const literalColor = chalk.hex("#F9A8D4");
+const soft = chalk.dim;
+const keyColor = chalk.bold;
+const stringColor = chalk;
+const numberColor = chalk.italic;
+const literalColor = chalk.italic;
 
 export const SPEC_SECTIONS = [
   "identity",
@@ -171,7 +170,7 @@ export function highlightJson(source: string): string {
 /** Color unified-style spec diff lines (`@@ field @@`, `- old`, `+ new`). */
 export function highlightSpecDiff(diff: string): string {
   return diff.split("\n").map((line) => {
-    if (line.startsWith("@@")) return accent.bold(line);
+    if (line.startsWith("@@")) return chalk.bold(line);
     if (line.startsWith("+")) return chalk.green(line);
     if (line.startsWith("-")) return chalk.red(line);
     return line;
@@ -203,7 +202,7 @@ class ViewBuilder {
     const room = this.width - title.length - 3;
     const extra = detail && room >= 8 ? `  ${chalk.dim(truncateText(detail, room))}` : "";
     this.push("");
-    this.push(`${accent("▍")}${accent.bold(title)}${extra}`);
+    this.push(`${chalk.bold("▍")}${chalk.bold(title)}${extra}`);
   }
 
   settingsGrid(entries: Array<[string, unknown]>, indent = "  "): void {
@@ -346,12 +345,12 @@ function renderExamples(view: ViewBuilder, spec: JsonObject, full: boolean): voi
     const pad = " ".repeat(number);
     if (full) {
       const before = view.lines.length;
-      view.paragraph(exampleText(record.input), `  ${pad}  ${chalk.cyan("in ")} `);
+      view.paragraph(exampleText(record.input), `  ${pad}  ${chalk.bold("in ")} `);
       view.lines[before] = view.lines[before]!.replace(`  ${pad}`, `  ${label}`);
       view.paragraph(exampleText(record.output), `  ${pad}  ${chalk.green("out")} `, stringColor);
       view.push("");
     } else {
-      view.push(`  ${label}  ${chalk.cyan("in ")} ${truncateText(exampleText(record.input), textWidth)}`);
+      view.push(`  ${label}  ${chalk.bold("in ")} ${truncateText(exampleText(record.input), textWidth)}`);
       view.push(`  ${pad}  ${chalk.green("out")} ${stringColor(truncateText(exampleText(record.output), textWidth))}`);
     }
   });
@@ -407,7 +406,7 @@ function renderOther(view: ViewBuilder, spec: JsonObject): void {
   const rows = Object.entries(spec).filter(([key]) => !KNOWN_KEYS.has(key));
   if (rows.length === 0) return;
   view.push("");
-  view.push(`${accent("▍")}${accent.bold("OTHER")}`);
+  view.push(`${chalk.bold("▍")}${chalk.bold("OTHER")}`);
   view.settingsGrid(rows);
 }
 

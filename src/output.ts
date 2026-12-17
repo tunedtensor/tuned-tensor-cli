@@ -1,8 +1,7 @@
 import chalk from "chalk";
 import Table from "cli-table3";
 
-/* Brand accent — matches the app's violet-400 for labels on dark terminals. */
-const labelStyle = chalk.bold.hex("#A78BFA");
+const labelStyle = chalk.bold;
 
 let jsonMode = false;
 
@@ -86,9 +85,9 @@ export function formatDate(iso?: string | null): string {
 export function formatStatus(status: string): string {
   const map: Record<string, (s: string) => string> = {
     completed: chalk.green,
-    running: chalk.hex("#A78BFA"),
-    training: chalk.hex("#A78BFA"),
-    evaluating: chalk.hex("#A78BFA"),
+    running: chalk.bold,
+    training: chalk.bold,
+    evaluating: chalk.bold,
     preparing: chalk.yellow,
     pending: chalk.yellow,
     uploading: chalk.yellow,
@@ -97,7 +96,7 @@ export function formatStatus(status: string): string {
     validated: chalk.green,
     invalid: chalk.red,
   };
-  const colorFn = map[status] || chalk.white;
+  const colorFn = map[status] || chalk;
   return colorFn(status);
 }
 

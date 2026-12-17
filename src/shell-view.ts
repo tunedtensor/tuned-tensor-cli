@@ -1,3 +1,4 @@
+import { STACK } from "./tensor-mark.js";
 import { WORKFLOW_STATUS_LABEL, type WorkflowGuidance, type WorkflowStatus } from "./local-runtime/workflow-guidance.js";
 import chalk from "chalk";
 import { evaluateCapabilities, type CapabilityReport, type CapabilityVerdict } from "./local-runtime/capability.js";
@@ -7,7 +8,6 @@ import type { ShellContext } from "./shell-context.js";
 import { sanitizeTerminalText, terminalWidth, wrapTerminalLine } from "./terminal-markdown.js";
 import { truncateText } from "./spec-view.js";
 
-const accent = chalk.hex("#8B5CF6");
 const GIB = 1024 ** 3;
 const BAR_WIDTH = 10;
 /** The panels stay readable on wide terminals instead of stretching. */
@@ -43,7 +43,7 @@ function percentLabel(percent: number | undefined): string {
 
 /** Section title followed by a quiet rule, e.g. `MACHINE ─────`. */
 export function sectionRule(title: string, width: number, detail?: string): string {
-  const label = `${accent.bold(title)}${detail ? ` ${chalk.dim(detail)}` : ""}`;
+  const label = `${chalk.bold(title)}${detail ? ` ${chalk.dim(detail)}` : ""}`;
   const rule = Math.max(3, width - terminalWidth(label) - 1);
   return `${label} ${chalk.dim("─".repeat(rule))}`;
 }
@@ -201,7 +201,7 @@ function fitMark(status: FitStatus): string {
     case "ready": return chalk.green("✓");
     case "tight": return chalk.yellow("!");
     case "not_possible": return chalk.red("✗");
-    case "remote": return accent("↗");
+    case "remote": return chalk.bold("↗");
     default: return chalk.dim("?");
   }
 }
@@ -247,7 +247,7 @@ function renderMeterRows(rows: MeterRow[], width: number): string[] {
 function workflowMark(status: WorkflowStatus): string {
   switch (status) {
     case "ready": return chalk.green("✓");
-    case "remote": return accent("↗");
+    case "remote": return chalk.bold("↗");
     case "limited": return chalk.yellow("!");
     case "unsupported": return chalk.red("✗");
     default: return chalk.dim("?");
@@ -367,14 +367,6 @@ export function renderMachinePanel(
 
 // ── Banner ────────────────────────────────────────────────────────────────
 
-// TT’s four-plane mark uses the terminal foreground on both light and dark themes.
-const STACK = [
-  "  ⠰⣶⠒⠒⢦⡀",
-  "  ⢾⣍⡳⣤⣤⣽⠦",
-  " ⠰⣞⣧⣍⣓⣺⡅",
-  "  ⠈⠙⠦⠖⠛⠁",
-] as const;
-
 const PLAIN_STACK = [
   "   _____",
   "  /____/|",
@@ -382,7 +374,7 @@ const PLAIN_STACK = [
   "  /____/",
 ] as const;
 
-/** Keep launch quiet. Project and hardware details live in /context and /system. */
+/** Keep launch quiet. Project and hardware details live in /status and /system. */
 export function renderBanner(agent: ShellContext["agent"], columns = 80): string {
   const model = agent?.provider && agent.model
     ? sanitizeTerminalText(`${agent.provider}/${agent.model}`)

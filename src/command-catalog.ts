@@ -21,6 +21,14 @@ export interface CatalogCommand {
   modes: readonly WorkflowMode[];
 }
 
+const SPEC_HELP: Record<string, string> = {
+  view: "Read a formatted spec summary",
+  show: "Print the source JSON",
+  validate: "Check the spec document",
+  diff: "Compare reviewed changes",
+  history: "List reviewed edits",
+};
+
 function groupFor(path: string): CommandGroup {
   const [root = "", op = ""] = path.split(" ");
   if (root === "models") {
@@ -28,6 +36,7 @@ function groupFor(path: string): CommandGroup {
     return op === "list" || op === "get" ? "Inspect" : "Serving";
   }
   if (root === "serve") return "Serving";
+  if (root === "shell") return "Inspect";
   if (["commands", "runs", "assets", "agent", "hardware", "info", "status", "upgrade"].includes(root)) return "Inspect";
   if (root === "pipeline" && ["list", "status", "logs"].includes(op)) return "Inspect";
   return "Workflow";
@@ -75,7 +84,7 @@ export function buildCommandCatalog(program: Command): CatalogCommand[] {
         // spec uses an operation argument rather than Commander subcommands.
         if (path === "spec") {
           for (const op of SPEC_OPERATIONS) {
-            entries.push({ ...entry, path: path + " " + op, description: `Review behavior spec (${op}).`,
+            entries.push({ ...entry, path: path + " " + op, description: SPEC_HELP[op]!,
               usage: `tt spec ${op} [path]`, arguments: entry.arguments?.slice(1) });
           }
         }
@@ -90,23 +99,35 @@ const tree = registerCommandTree(new Command(), "catalog", {});
 export const GLOBAL_OPTIONS = tree.createHelp().visibleOptions(tree).map(o => o.flags + " " + o.description);
 export const COMMAND_CATALOG: readonly CatalogCommand[] = buildCommandCatalog(tree);
 
-export interface SlashCommand {
-  path: string;
-  description: string;
+export const CONVERSATION_COMMANDS = [
+  { path: "/new", description: "Start a conversation" },
+  { path: "/threads", description: "List recent conversations" },
+  { path: "/resume", description: "Continue a conversation by ID", args: "<id>" },
+  { path: "/approve", description: "Approve a pending action", args: "[id]" },
+  { path: "/reject", description: "Reject a pending action", args: "[id]" },
+] as const;
+
+export const SLASH_COMMANDS = [
+  { path: "/model", description: "Search models and switch providers" },
+  { path: "/login", description: "Sign in or enter an API key" },
+  { path: "/spec", description: "Read the spec or inspect a section" },
+  { path: "/status", description: "Show project, models and latest run" },
+  { path: "/system", description: "Check live usage and training capacity" },
+  { path: "/cd", description: "Change directory", args: "<path>" },
+  { path: "/clear", description: "Clear the terminal" },
+  { path: "/exit", description: "Leave TT" },
+  { path: "/help", description: "Find a command", args: "[word]" },
+] as const;
+
+// Keep aliases and entry points in the machine contract, out of shell suggestions.
+export function isCommandAlias(path: string): boolean {
+  const [root, op] = path.split(" ");
+  return path === "spec show" || Boolean(op && COMMAND_GROUPS[root!]?.subcommands[op]?.aliasFor);
 }
 
-export const SLASH_COMMANDS: readonly SlashCommand[] = [
-  { path: "/spec", description: "Readable behavior spec; add a section, show, diff, validate or history." },
-  { path: "/system", description: "Live GPU, CPU and memory use, and what this machine can fine-tune." },
-  { path: "/help", description: "Show commands; add a word to filter." },
-  { path: "/status", description: "Show lightweight workflow status." },
-  { path: "/context", description: "Show the current project context." },
-  { path: "/model", description: "Show or change the agent's provider and model." },
-  { path: "/login", description: "Save an API key for a model provider." },
-  { path: "/cd", description: "Change the shell's working directory." },
-  { path: "/clear", description: "Clear the terminal." },
-  { path: "/exit", description: "Exit the TT shell." },
-] as const;
+export function suggestInShell(path: string): boolean {
+  return path !== "shell" && path !== "status" && !isCommandAlias(path);
+}
 
 export function catalogForMode(mode: WorkflowMode = "local"): CatalogCommand[] {
   return COMMAND_CATALOG.filter((command) => command.modes.includes(mode));
@@ -147,14 +168,8 @@ export function createCommandCompleter(
   return (line) => {
     const trimmed = line.trimStart();
     if (trimmed.startsWith("/")) {
-      const candidates = [
-        ...SLASH_COMMANDS.map((command) => command.path),
-        "/new",
-        "/threads",
-        "/resume ",
-        "/approve ",
-        "/reject ",
-      ];
+      const candidates = [...SLASH_COMMANDS, ...CONVERSATION_COMMANDS]
+        .map(command => command.path + ("args" in command && command.args.startsWith("<") ? " " : ""));
       const matches = candidates.filter((candidate) => candidate.startsWith(trimmed));
       return [matches.length > 0 ? matches : candidates, line];
     }
@@ -164,7 +179,7 @@ export function createCommandCompleter(
 
     const leadingWhitespace = line.match(/^\s*/)?.[0] ?? "";
     const fragment = line.slice(leadingWhitespace.length);
-    const paths = commandPathsForMode(getMode());
+    const paths = commandPathsForMode(getMode()).filter(suggestInShell);
     const targetCandidates = paths.map((path) => `${leadingWhitespace}${path}`);
     const normalizedLine = line.trimStart().toLowerCase();
     const matches = targetCandidates.filter((candidate) =>

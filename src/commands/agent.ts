@@ -10,16 +10,16 @@ export interface AgentCommandsOptions {
 }
 
 export function registerAgentCommands(parent: Command, options: AgentCommandsOptions): void {
-  const agent = parent.command("agent").description("Configure the laptop-local TT agent");
+  const agent = parent.command("agent").description("Configure the chat model");
 
-  agent.command("status").description("Show the inference provider, model, thinking, and authentication state")
+  agent.command("status").description("Show the model, thinking level and sign-in status")
     .action(async () => {
       const runtime = await options.getRuntime();
       const { describeAgentModel } = await import("../agent-control.js");
       const summary = describeAgentModel(runtime, options.env);
       if (!summary) {
         throw new Error(
-          "The agent is not configured. Choose your own provider and model with `tt agent configure --provider <provider> --model <model>`, or /login and /model in the tt shell. Workflow commands need no agent.",
+          "Open tt and use /model, or run `tt agent configure --provider <provider> --model <model>`.",
         );
       }
       const value = {
@@ -40,7 +40,7 @@ export function registerAgentCommands(parent: Command, options: AgentCommandsOpt
         : `Local agent: ${modelLabel} (thinking: ${value.thinking}, auth: ${value.authenticated ? "configured" : "required"})\n`);
     });
 
-  agent.command("models").description("List provider models available to the local agent")
+  agent.command("models").description("List available chat models")
     .option("--provider <provider>", "Filter by provider ID")
     .option("--all", "Include models whose provider auth is not configured")
     .action(async (commandOptions: { provider?: string; all?: boolean }) => {
@@ -67,7 +67,7 @@ export function registerAgentCommands(parent: Command, options: AgentCommandsOpt
       }
     });
 
-  agent.command("configure").description("Select your model provider, model, and thinking level")
+  agent.command("configure").description("Choose a provider, model and thinking level")
     .requiredOption("--provider <provider>", "Provider ID")
     .requiredOption("--model <model>", "Model ID")
     .option("--thinking <level>", "off, minimal, low, medium, high, xhigh, or max")
@@ -75,17 +75,18 @@ export function registerAgentCommands(parent: Command, options: AgentCommandsOpt
     .action(async (commandOptions: { provider: string; model: string; thinking?: string; checkTools?: boolean }) => {
       const { setAgentModel } = await import("../agent-control.js");
       const runtime = await options.getRuntime();
-      const thinking = (commandOptions.thinking || "medium") as AgentThinkingLevel;
+      const thinking = (commandOptions.thinking ?? "medium") as AgentThinkingLevel;
+      const adjustThinking = commandOptions.thinking === undefined;
       if (commandOptions.checkTools) {
         const { checkAgentTools } = await import("../agent-model.js");
-        await checkAgentTools(runtime, { provider: commandOptions.provider, model: commandOptions.model, thinking });
+        await checkAgentTools(runtime, { provider: commandOptions.provider, model: commandOptions.model, thinking }, adjustThinking);
       }
       const result = setAgentModel(
         runtime,
         options.env,
         commandOptions.provider,
         commandOptions.model,
-        { thinking, adjustThinking: false },
+        { thinking, adjustThinking },
       );
       const value = { execution: "local", ...result.selection,
         context_window: runtime.getModel(result.selection.provider, result.selection.model)?.contextWindow,
