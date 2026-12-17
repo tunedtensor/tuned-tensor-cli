@@ -185,7 +185,30 @@ export const datasetSourceSchema = z.object({
   }).strict(),
 }).strict();
 
+export const adapterRlSchema = z.object({
+  algorithm: z.literal("reinforce").default("reinforce"),
+  reward: z.enum(["numeric_accuracy", "exact_match"]),
+  steps: z.number().int().min(1).max(10_000),
+  learning_rate: z.number().positive().max(0.001).default(0.00001),
+  max_new_tokens: z.number().int().min(1).max(256).default(32),
+}).strict();
+export type AdapterRl = z.infer<typeof adapterRlSchema>;
+
+export function adapterRlError(
+  { rl, max_seq_length }: { rl?: AdapterRl; max_seq_length?: number },
+  remote: boolean, rows: readonly { output: string }[],
+): string | undefined {
+  if (!rl) return;
+  if (remote) return "Adapter RL supports local CUDA only.";
+  if (rl.max_new_tokens >= (max_seq_length ?? 2048)) return "RL max_new_tokens must be below max_seq_length.";
+  const valid = rl.reward === "numeric_accuracy"
+    ? (value: string) => /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(value.trim())
+    : (value: string) => !!value.trim();
+  if (rows.some(row => !valid(row.output))) return "Adapter RL requires targets compatible with " + rl.reward + ".";
+}
+
 export const fineTuneHyperparametersSchema = z.object({
+  rl: adapterRlSchema.optional(),
   n_epochs: z.number().int().min(1).max(20).default(1),
   seed: z.number().int().min(0).max(4294967295).optional(),
   learning_rate: z.number().positive().optional(),
@@ -309,8 +332,9 @@ export const comparisonReportSchema = z.object({
   }).strict()),
 }).strict();
 
-export const trainingReportSchema = z.object({
-  provider: z.enum(["local-uv", "aws-ssh"]),
+const trainingPhaseSchema = z.object({
+  provider: z.enum(["local-uv", "aws-ssh", "local"]),
+  trainer: z.object({ id: z.string().min(1), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
   training_job_name: z.string(),
   model_artifact_uri: z.string().optional(),
   base_model_artifact_uri: z.string().optional(),
@@ -319,6 +343,10 @@ export const trainingReportSchema = z.object({
   log_uri: z.string(),
   command: z.array(z.string()).optional(),
 }).strict();
+
+export const trainingReportSchema = trainingPhaseSchema.extend({
+  supervised: trainingPhaseSchema.extend({ sha256: z.string().regex(/^[a-f0-9]{64}$/), model_artifact_uri: z.string() }).optional(),
+});
 
 /**
  * What produced a run, recorded once in the report so it travels with
@@ -386,6 +414,12 @@ export const runReportSchema = z.object({
   baseline: evalReportSchema,
   candidate: evalReportSchema,
   comparison: comparisonReportSchema,
+  reinforcement: z.object({
+    settings: adapterRlSchema,
+    supervised: evalReportSchema,
+    base_to_supervised: comparisonReportSchema,
+    supervised_to_rl: comparisonReportSchema,
+  }).strict().optional(),
   task_quality: taskQualityGateSchema.optional(),
   general_regression: z.object({
     dataset_uri: z.string(),

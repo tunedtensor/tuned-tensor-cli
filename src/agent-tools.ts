@@ -562,6 +562,12 @@ export function createTunedTensorTools(
         engine,
         canonical: canonicalPipeline("local"),
         certified_models: TRAINING_MODELS.map(model => model.id),
+        optional_rl: {
+          enabled_when: "hyperparameters.rl is present",
+          placement: "local CUDA only",
+          example: { steps: 16, reward: "exact_match" },
+          note: "The train step runs supervised LoRA first, then REINFORCE. Use exact_match for labels or numeric_accuracy for plain decimals. Compare all three held-out scores independently of training reward.",
+        },
         model_guidance: "For an uncertified text causal LM confirm its repo, explain generic LoRA and unverified fit, and obtain agreement. Pin hyperparameters.base_model_revision to the actual 40-character commit. Only safetensors, no remote code.",
         data: "Use inline examples or dataset_prebuilt. For Hugging Face pin repo, revision and distinct training and validation/test JSONL or Parquet files. Map columns with input/output or messages. Inspect samples before editing. For unsplit chat JSONL inspect_dataset_file then prepare_dataset_split (default 80/10/10, seed 42).",
         results: ["tt runs list", "tt runs get <run-id>", "tt runs report <run-id>", "tt models list", "tt serve <model-id>"],
@@ -571,7 +577,7 @@ export function createTunedTensorTools(
           evaluation: { inference: { batchSize: 4, maxNewTokens: 32, temperature: 0 }, scoring: { mode: "exact_match" },
             maxExamples: 100, sampleSeed: 42 },
         },
-        settings_note: "Example setting names, not universal tuning recommendations. Evaluation uses inference/scoring objects and maxExamples/sampleSeed; generation limits do not belong in hyperparameters.",
+        settings_note: "Example setting names, not universal tuning recommendations. Evaluation uses inference/scoring objects and maxExamples/sampleSeed; set evaluation generation limits in evaluation.inference.",
         commands: {
           init: "tt pipeline init --engine adapter",
           validate: "tt pipeline validate --spec tunedtensor.json",

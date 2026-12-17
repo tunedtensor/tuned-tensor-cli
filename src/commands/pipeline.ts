@@ -10,6 +10,7 @@ import {
   pipelineFromFoundationHyperparameters,
   pipelineForRunInput,
   type Pipeline,
+  type ExecutionPlan,
 } from "../pipeline.js";
 import { formatDate, formatStatus, isJsonMode, printDetail, printJson, printSuccess, printTable, printWarning, shortId, truncate } from "../output.js";
 import {
@@ -114,6 +115,8 @@ function outputPlan(plan: unknown, hostWarnings: string[] = []): void {
   }
   const identity = (plan as { spec?: { path: string; sha256: string } }).spec;
   if (identity) console.log(`Behavior spec: ${identity.path} (sha256 ${identity.sha256})`);
+  const rl = (plan as ExecutionPlan).adapter_rl;
+  if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
   const typed = plan as { steps: Array<{ id: string; uses: string; target: string; transfers: Array<{ from: string; from_target: string; to_target: string }> }> };
   for (const step of typed.steps) {
     console.log(`${step.id.padEnd(16)} ${step.uses.padEnd(10)} ${step.target}`);
@@ -263,6 +266,7 @@ export function registerPipelineCommands(parent: Command): void {
       const { document, input, spec } = resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
       const { config } = await resolveProjectConfig(options.spec, options.config, printPipelineWarning, input);
       const plan = createRunPlan(input, document, { only: parseList(options.only), skip: parseList(options.skip) });
+      if (config.gpu && plan.adapter_rl) throw new Error("Adapter RL supports local CUDA only.");
       const hostWarnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
       if (options.dryRun || config.dryRun) {
         if (isJsonMode()) {
@@ -337,6 +341,10 @@ export function registerPipelineCommands(parent: Command): void {
         console.error(`Run ${result.request.run_id}: \`tt runs audit ${result.request.run_id}\` verifies its record and shows timing and provenance.`);
       }
       if (isJsonMode()) return printJson({ ...result, spec });
+      if (result.report?.reinforcement) {
+        const { baseline, reinforcement, candidate } = result.report;
+        console.log(`Held-out scores: base ${baseline.avg_score}, supervised ${reinforcement.supervised.avg_score}, RL ${candidate.avg_score}.`);
+      }
       printSuccess(`Pipeline completed with status ${result.status}.`);
     });
 

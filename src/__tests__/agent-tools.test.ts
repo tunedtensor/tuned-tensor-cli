@@ -139,6 +139,9 @@ describe("Tuned Tensor agent tools", () => {
 
   it.each(["local", "cloud"])("provides valid adapter setting names for %s", async (target) => {
     const result = await tool("describe_pipeline", fakeApi()).execute("settings", { engine: "adapter", target });
+    expect(result.details).toMatchObject({ optional_rl: {
+      placement: "local CUDA only", example: { steps: 16, reward: "exact_match" },
+    } });
     const details = result.details as { spec_settings_example: Record<string, unknown> };
     expect(localAdapterSpecFileSchema.safeParse({
       name: "Intent classifier", base_model: "Qwen/Qwen3.5-2B", system_prompt: "Return a label.",

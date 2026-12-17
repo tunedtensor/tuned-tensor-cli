@@ -9,6 +9,7 @@ import {
 } from "../paths.js";
 import {
   decisionLabels,
+  adapterRlError,
   fineTuneRunRequestSchema,
   isDecisionSpecFile,
   isFoundationSpecFile,
@@ -444,6 +445,11 @@ export function validateBehaviorSpec(input: LocalRunInput): SpecValidation {
   }
   if (spec.examples.length < 2 && !(input.kind === "spec" && input.spec.dataset_prebuilt)) {
     errors.push("Add at least two examples for training and evaluation.");
+  }
+  if (input.kind === "spec" && input.spec.hyperparameters?.rl) {
+    const error = adapterRlError(input.spec.hyperparameters, !!input.spec.runtime?.gpu,
+      input.spec.dataset_prebuilt ? [] : spec.examples);
+    if (error) errors.push(error);
   }
   const seen = new Set<string>();
   for (const [index, example] of spec.examples.entries()) {

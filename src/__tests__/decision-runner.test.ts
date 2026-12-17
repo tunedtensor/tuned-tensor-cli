@@ -1,3 +1,4 @@
+import { trainingBackends } from "../local-runtime/training-backends.js";
 import { loadDecisionRun } from "../local-runtime/decision-inference.js";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -141,6 +142,21 @@ describe("decision pipeline runner", () => {
     await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
   });
 
+  it("rejects a replacement that reports success without a decision checkpoint", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tt-decision-trainer-"));
+    dirs.push(dir);
+    const spec = decisionSpec();
+    const specPath = join(dir, "tunedtensor.json");
+    const decision: typeof trainingBackends.decision = {
+      id: "no-weights", fingerprint: async () => "a".repeat(64),
+      async train({ metricsPath }) { await writeFile(metricsPath, '{"ok":true}'); },
+    };
+    await expect(runDecisionPipeline({
+      spec, specPath, plan: createExecutionPlan(pipelineForRunInput(parseLocalRunInput(rawSpec, specPath))),
+      trainers: { ...trainingBackends, decision }, spawnStep: mockSpawn([], new Map()),
+    })).rejects.toThrow(/model.safetensors/);
+  });
+
   it("trains on one split, evaluates held-out rows without labels, and compares base with tuned", async () => {
     const dir = await mkdtemp(join(tmpdir(), "tt-decision-"));
     dirs.push(dir);
@@ -154,6 +170,7 @@ describe("decision pipeline runner", () => {
       spawnStep: mockSpawn(seen, truth),
     });
 
+    expect(result.steps.find(step => step.uses === "train")?.trainer?.id).toBe("laya");
     expect(seen.map((call) => call.entrypoint)).toEqual(["evaluate.py", "train.py", "evaluate.py"]);
     const [baseline, train, candidate] = seen;
     expect(baseline!.config).toMatchObject({ model: "convaiinnovations/laya", revision: LAYA_REVISION, device: "cpu" });

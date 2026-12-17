@@ -6,7 +6,9 @@ import { localRuntimePackageRoot } from "./package-root.js";
 // Include the worker's local imports. Changes to an exporter or server alone
 // must not discard expensive training or inference results.
 const sources = {
+  "adapter/rl": ["rl", "reinforcement", "train", "evaluate", "model_contract", "sft_data"],
   "adapter/train": ["train", "model_contract", "sft_data"],
+  "decision/train": ["train", "common"],
   "adapter/evaluate": ["evaluate", "model_contract"],
   "foundation/tokenize": ["train_tokenizer", "common", "data"],
   "foundation/pretrain": ["pretrain", "checkpoint", "common", "data", "model"],

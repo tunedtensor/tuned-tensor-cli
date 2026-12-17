@@ -328,6 +328,7 @@ function renderRunRecord(value: Record<string, unknown>): void {
 }
 
 function renderRunReport(value: Record<string, unknown>): void {
+  const rl = record(value.reinforcement);
   const baseline = record(value.baseline);
   const candidate = record(value.candidate);
   const comparison = record(value.comparison);
@@ -340,7 +341,12 @@ function renderRunReport(value: Record<string, unknown>): void {
     ["Training examples", text(metadata?.training_example_count)],
     ["Evaluation examples", text(metadata?.eval_examples_used)],
     ["Baseline score", displayNumber(baseline?.avg_score)],
-    ["Candidate score", displayNumber(candidate?.avg_score)],
+    ...(rl ? [
+      ["Supervised score", displayNumber(record(rl.supervised)?.avg_score)],
+      ["RL vs supervised", displayNumber(record(rl.supervised_to_rl)?.avg_score_delta)],
+      ["Mean training reward", displayNumber(record(record(value.training)?.metrics)?.mean_reward)],
+    ] as [string, string | undefined][] : []),
+    [rl ? "RL score" : "Candidate score", displayNumber(candidate?.avg_score)],
     ["Score delta", displayNumber(comparison?.avg_score_delta)],
     ["Pass-rate delta", displayNumber(comparison?.pass_rate_delta)],
     ["Regressions", text(comparison?.regressions)],
