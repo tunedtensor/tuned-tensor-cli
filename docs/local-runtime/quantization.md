@@ -13,6 +13,12 @@ approve once.
 | TT LoRA directory or full Transformers safetensors snapshot | Text GGUF, default Q4_K_M | llama.cpp apps and servers |
 | TT foundation model and its training tokenizer | Weight-only INT8 ONNX, config and tokenizer | ONNX Runtime on CPU |
 
+TT selects the default format from the input directory. Use `--format`
+to request a specific supported format. If the choice is ambiguous or the
+export fails its inference check, TT stops without publishing the bundle
+or trying a different exporter. Developers can
+[register and test another exporter](../testing.md#adding-a-quantization-backend).
+
 Install `uv`. TT uses locked Python dependencies on demand. Model loading
 is offline. Use trusted local checkpoints and tools. Choose a **new directory**
 under an existing parent outside your inputs. Export requires enough RAM for

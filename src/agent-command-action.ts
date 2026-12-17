@@ -13,6 +13,8 @@ import type { AgentAction } from "./agent-client.js";
 // immediately but cannot acquire execution privileges via discovery.
 type Field = "newDir" | "file" | "dir" | "new" | "id" | "value" | "switch";
 type Policy = { positional?: Field[]; optional?: boolean; flags?: Record<string, Field>; notice?: string };
+// New agent-visible formats require explicit review, separate from CLI registration.
+const agentQuantizationFormat = z.enum(["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"]);
 const textFlags = { "--fields": "value", "--pii-model": "dir", "--patterns-only": "switch" } as const;
 const spec = { positional: ["file" as const], optional: true };
 const id = { positional: ["id" as const] };
@@ -159,7 +161,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   if (command === "datasets prepare") required("--spec");
   if (command === "models quantize") {
     required("--output");
-    if (!["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"].includes(values.get("--format")?.toLowerCase() ?? "onnx-int8")) {
+    if (!agentQuantizationFormat.optional().safeParse(values.get("--format")?.toLowerCase()).success) {
       throw new Error("Unsupported quantization format.");
     }
   }
@@ -263,7 +265,7 @@ const benchmarkMetrics = z.object({
 function commandSummary(command: string, output: unknown) {
   if (command === "models quantize") {
     const scores = z.object({ accuracy: number, macro_f1: number });
-    return z.object({ format: z.enum(["onnx-int8", "q4_k_m", "q5_k_m", "q8_0"]), source_bytes: number,
+    return z.object({ format: agentQuantizationFormat, source_bytes: number,
       model_bytes: number, reduction_percent: number,
       holdout: z.object({ count: number, changed: number, original: scores, quantized: scores }).optional(),
     }).parse(output);
