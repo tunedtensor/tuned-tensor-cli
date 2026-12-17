@@ -93,7 +93,7 @@ export function createConversationContext(options: ContextOptions & {
         const prefix = transcript.slice(start, cut);
         const batches: (typeof transcript)[] = [];
         let batch: typeof transcript = [];
-        const inputBudget = Math.max(1, budget - 4096);
+        const inputBudget = budget - Math.min(4096, Math.floor(budget / 3));
         for (let index = 0; index < prefix.length;) {
           let end = index + 1;
           while (end < prefix.length && prefix[end]!.role !== "user") end += 1;

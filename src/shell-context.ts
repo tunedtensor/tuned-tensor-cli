@@ -221,6 +221,16 @@ function hostFromSnapshot(snapshot: LoadedHardwareSnapshot | undefined): ShellHo
   };
 }
 
+/** Opening the prompt needs only the model selection. */
+export async function readShellAgent(env: Readonly<NodeJS.ProcessEnv>, warnings: string[] = []) {
+  const storedConfigPath = configPath(env);
+  const storedConfigJson = await readJsonObject(storedConfigPath);
+  if (storedConfigJson.invalid) {
+    warnings.push("The Tuned Tensor config could not be parsed.");
+  }
+  return agentSelectionFrom(env, storedConfigJson.value?.agent);
+}
+
 export async function discoverShellContext(
   options: DiscoverShellContextOptions = {},
 ): Promise<ShellContext> {
@@ -285,12 +295,7 @@ export async function discoverShellContext(
     ? expandPath(configuredStoreRoot, localConfigDirectory, env)
     : specJson.value && !hasAdjacentLocalConfig && !env.TT_LOCAL_HOME?.trim() ? resolve(cwd, DEFAULT_PROJECT_STORE_ROOT) : defaultStoreRoot(env);
 
-  const storedConfigPath = configPath(env);
-  const storedConfigJson = await readJsonObject(storedConfigPath);
-  if (storedConfigJson.invalid) {
-    warnings.push("The Tuned Tensor config could not be parsed.");
-  }
-  const agent = agentSelectionFrom(env, storedConfigJson.value?.agent);
+  const agent = await readShellAgent(env, warnings);
 
   await hardenExistingLocalStore(storeRoot);
   const [activeModelId, latestRun, hardware] = await Promise.all([

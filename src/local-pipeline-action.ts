@@ -4,17 +4,12 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   canonicalJson,
-  createRunPlan,
   pipelineForRunInput,
   type ExecutionPlan,
   type Pipeline,
 } from "./pipeline.js";
-import {
-  parseLocalRunInput,
-  type LocalRunInput,
-} from "./local-runtime/local-project.js";
-import { parseLocalRunnerConfig } from "./local-runtime/orchestrator.js";
-import { configForSpec } from "./local-runtime/project-workflow.js";
+import type { LocalRunInput } from "./local-runtime/local-project.js";
+import { resolveProject } from "./local-runtime/project-workflow.js";
 import type { LocalRunnerConfig } from "./local-runtime/contracts.js";
 import { canonicalWorkspace, fingerprintWorkspace } from "./local-spec-workspace.js";
 
@@ -182,27 +177,13 @@ export async function prepareLocalPipelineAction(args: {
     args.workspaceRoot,
     args.specPath ?? DEFAULT_SPEC_PATH,
   );
-  const input = parseLocalRunInput(
-    JSON.parse(spec.source.toString("utf8")) as unknown,
-    spec.path,
-  );
-  if (input.kind === "request") {
-    throw new Error("Agent pipeline execution requires a tunedtensor.json spec, not a full run request.");
-  }
   const config = await resolveAdjacentConfig({
     workspaceRoot: spec.workspaceRoot,
     specPath: spec.path,
   });
-  if (config && (input.spec.runtime || input.spec.evaluation)) throw new Error("Conflicting configuration sources: migrate local-runner.json into tunedtensor.json.");
-  const resolvedConfig = config
-    ? parseLocalRunnerConfig(
-        JSON.parse(config.source.toString("utf8")) as unknown,
-        config.path,
-      )
-    : configForSpec(input.spec, spec.path);
-
-  const pipeline = pipelineForRunInput(input, args.pipeline);
-  const plan = createRunPlan(input, pipeline);
+  const { input, document: pipeline, plan, spec: identity, config: resolvedConfig } =
+    await resolveProject(spec.path, spec.source, { legacy: async () => config, requested: args.pipeline });
+  if (input.kind === "request") throw new Error("Agent pipeline execution requires a behavior spec.");
   const remote = plan.steps.find((step) => step.target !== "local");
   if (remote) {
     throw new Error(
@@ -223,9 +204,9 @@ export async function prepareLocalPipelineAction(args: {
     pipeline,
     plan,
     specPath: spec.displayPath,
-    specSha256: createHash("sha256").update(spec.source).digest("hex"),
+    specSha256: identity.sha256,
     dryRun,
-    engine: input.kind === "foundation-spec" ? "foundation" : input.kind === "decision-spec" ? "decision" : "adapter",
+    engine: identity.engine,
     resolvedSpec: input.spec,
     resolvedConfig,
     ...(config ? {

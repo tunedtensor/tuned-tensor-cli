@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { loadLocalRunInput, type LocalRunInput } from "./local-project.js";
+import { createRunPlan, pipelineForRunInput } from "../pipeline.js";
+import { parseLocalRunInput, specHash, loadLocalRunInput, type LocalRunInput } from "./local-project.js";
 import { parseLocalRunnerConfig } from "./orchestrator.js";
 import type { LocalBehaviorSpecFile, LocalRunnerConfig } from "./contracts.js";
 import { DEFAULT_PROJECT_STORE_ROOT, expandUserPath } from "../paths.js";
@@ -31,20 +32,68 @@ export async function resolveDownloadConfig(specPath: string, configPath?: strin
 
 export async function resolveProjectConfig(specPath: string, configPath?: string, warn?: (message: string) => void, loaded?: LocalRunInput): Promise<{ config: LocalRunnerConfig; legacyConfigPath?: string }> {
   const input = loaded ?? (existsSync(specPath) ? await loadLocalRunInput(specPath) : undefined);
+  const legacy = await readLegacyConfig(specPath, configPath, input);
+  return configuration(input, specPath, legacy, warn);
+}
+
+type LegacyConfig = { path: string; source: Buffer };
+
+export function localConfigPath(explicitPath: string | undefined, specPath: string): string | undefined {
+  if (explicitPath) return resolve(explicitPath);
+  const adjacent = join(dirname(resolve(specPath)), "local-runner.json");
+  return existsSync(adjacent) ? adjacent : undefined;
+}
+
+async function readLegacyConfig(path: string, explicit?: string, input?: LocalRunInput): Promise<LegacyConfig | undefined> {
+  // Sealed approval snapshots already contain the reviewed configuration.
+  if (!explicit && input && input.kind !== "request" && input.spec.runtime && /^\..+\.tt-agent-[0-9a-f-]+\.json$/.test(basename(path))) return;
+  const candidate = localConfigPath(explicit, path);
+  if (candidate) return { path: candidate, source: await readFile(candidate) };
+}
+
+function configuration(input: LocalRunInput | undefined, path: string, legacy?: LegacyConfig, warn?: (message: string) => void) {
   const spec = input && input.kind !== "request" ? input.spec : undefined;
-  // Approval snapshots already contain the reviewed, resolved configuration.
-  // Do not reopen an adjacent mutable legacy config in the child process.
-  if (!configPath && spec?.runtime && /^\..+\.tt-agent-[0-9a-f-]+\.json$/.test(basename(specPath))) {
-    return { config: configForSpec(spec, specPath) };
+  if (!legacy) return { config: spec ? configForSpec(spec, path) : parseLocalRunnerConfig({}) };
+  if (spec?.runtime || spec?.evaluation) {
+    throw new Error("Conflicting configuration sources: tunedtensor.json contains runtime/evaluation settings and a legacy runner config is present. Migrate to tunedtensor.json; do not silently override the spec.");
   }
-  const candidate = configPath ? resolve(configPath) : join(dirname(resolve(specPath)), "local-runner.json");
-  if (configPath || existsSync(candidate)) {
-    const legacy = parseLocalRunnerConfig(JSON.parse(await readFile(candidate, "utf8")), candidate);
-    if (spec?.runtime || spec?.evaluation) {
-      throw new Error("Conflicting configuration sources: tunedtensor.json contains runtime/evaluation settings and a legacy runner config is present. Migrate to tunedtensor.json; do not silently override the spec.");
-    }
-    warn?.("Legacy local-runner.json detected; migrate its settings into tunedtensor.json with tt pipeline migrate.");
-    return { config: legacy, legacyConfigPath: candidate };
+  const config = parseLocalRunnerConfig(JSON.parse(legacy.source.toString("utf8")), legacy.path);
+  warn?.("Legacy local-runner.json detected; migrate its settings into tunedtensor.json with tt pipeline migrate.");
+  return { config, legacyConfigPath: legacy.path };
+}
+
+interface ProjectOptions {
+  requested?: unknown;
+  selection?: Parameters<typeof createRunPlan>[2];
+  allowRequest?: boolean;
+}
+
+/** Resolve exactly the bytes supplied by the caller. Chat supplies workspace-checked files. */
+export async function resolveProject(path: string, source: Buffer, options: ProjectOptions & {
+  legacy: (input: LocalRunInput) => Promise<LegacyConfig | undefined>;
+  warn?: (message: string) => void;
+}) {
+  const input = parseLocalRunInput(JSON.parse(source.toString("utf8")), path);
+  if (input.kind === "request" && !options.allowRequest) {
+    throw new Error(`TT expects a tunedtensor.json behavior spec, not a full run request: ${path}`);
   }
-  return { config: spec ? configForSpec(spec, specPath) : parseLocalRunnerConfig({}) };
+  const { config, legacyConfigPath } = configuration(input, path, await options.legacy(input), options.warn);
+  const document = pipelineForRunInput(input, options.requested);
+  const plan = projectPlan(input, document, config, options.selection);
+  const engine = input.kind === "foundation-spec" ? "foundation" : input.kind === "decision-spec" ? "decision" : "adapter";
+  const spec = { path, sha256: specHash(source), engine } as const;
+  return { input, spec, document, plan, config, legacyConfigPath };
+}
+
+export function projectPlan(input: LocalRunInput | undefined, document: unknown, config: LocalRunnerConfig, selection?: ProjectOptions["selection"]) {
+  const plan = createRunPlan(input, document, selection);
+  if (config.gpu && plan.adapter_rl) throw new Error("Adapter RL supports local CUDA only.");
+  if (!config.gpu) return plan;
+  const { provider, instanceId, region, profile } = config.gpu;
+  return { ...plan, gpu: { provider, instanceId, region, profile } };
+}
+
+export async function loadProject(path: string, options: ProjectOptions & { config?: string; warn?: (message: string) => void } = {}) {
+  const source = await readFile(path);
+  return resolveProject(path, source, { ...options, legacy: input => readLegacyConfig(path, options.config, input) });
 }

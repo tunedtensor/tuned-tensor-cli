@@ -4,20 +4,16 @@ import { mkdtemp, realpath, readFile, writeFile, rm, access } from "node:fs/prom
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { resolveProjectConfig } from "../local-runtime/project-workflow.js";
+import { loadProject, resolveProjectConfig } from "../local-runtime/project-workflow.js";
 import { migrateProjectWorkflow } from "../local-runtime/project-migration.js";
 import { canonicalPipeline } from "../pipeline.js";
 import { prepareLocalPipelineAction, validatePreparedLocalPipelineAction } from "../local-pipeline-action.js";
-import { loadLocalRunInput } from "../local-runtime/local-project.js";
-import { pipelineForRunInput } from "../pipeline.js";
-import { projectLocalSpec } from "../project-spec.js";
 import { createProgram } from "../cli.js";
 import { setJsonMode } from "../output.js";
 
 async function resolveProjectWorkflow(path: string, options: { pipelinePath?: string } = {}) {
-  const input = await loadLocalRunInput(path);
-  const pipeline = pipelineForRunInput(input, options.pipelinePath ? await json(options.pipelinePath) : undefined);
-  return { input, pipeline, ...await resolveProjectConfig(path, undefined, undefined, input) };
+  const result = await loadProject(path, { requested: options.pipelinePath ? await json(options.pipelinePath) : undefined });
+  return { ...result, pipeline: result.document };
 }
 const spec = { name: "Sentiment", base_model: "Qwen/Qwen3.5-2B", system_prompt: "Return a sentiment label.", guidelines: ["Use lowercase."], examples: [{ input: "great", output: "positive" }, { input: "bad", output: "negative" }], hyperparameters: { n_epochs: 2 } };
 let root: string;
@@ -122,10 +118,21 @@ describe("single spec workflows", () => {
     await expect(createProgram("test").parseAsync(["node", "tt", "pipeline", "run", "--dry-run", "--spec", file])).rejects.toThrow();
   });
 
-  it("keeps local workflow fields in the local behavior projection", () => {
-    const project = { ...spec, runtime: { storeRoot: "private" }, evaluation: {}, pipeline: canonicalPipeline("local") };
-    expect(projectLocalSpec(project).body).toMatchObject(project);
+  it.each(["hyperparamters", "eval_cases"])("rejects %s without modifying the input", async key => {
+    const source = JSON.stringify({ ...spec, [key]: [] });
+    await writeFile(file, source);
+    await expect(loadProject(file)).rejects.toThrow(key);
+    await expect(prepareLocalPipelineAction({ workspaceRoot: root })).rejects.toThrow(key);
+    expect(await readFile(file, "utf8")).toBe(source);
   });
+
+  it("rejects competing config before planning in both interfaces", async () => {
+    await writeFile(file, JSON.stringify({ ...spec, runtime: {} }));
+    await writeFile(join(root, "local-runner.json"), "{}");
+    await expect(loadProject(file)).rejects.toThrow(/Conflicting configuration/);
+    await expect(prepareLocalPipelineAction({ workspaceRoot: root })).rejects.toThrow(/Conflicting configuration/);
+  });
+
 });
 
 
@@ -150,7 +157,11 @@ describe("single-spec review regressions", () => {
     await writeFile(file, JSON.stringify({ ...spec, runtime: { gpu } }));
     const result = await resolveProjectWorkflow(file);
     expect(result.config.gpu).toMatchObject({ ...gpu, identityFile: join(root, "keys/gpu.pem") });
-    expect((await prepareLocalPipelineAction({ workspaceRoot: root })).resolvedConfig?.gpu).toEqual(result.config.gpu);
+    const prepared = await prepareLocalPipelineAction({ workspaceRoot: root });
+    expect(prepared.resolvedConfig?.gpu).toEqual(result.config.gpu);
+    expect(prepared.plan).toEqual(result.plan);
+    expect(result.plan).toMatchObject({ gpu: { provider: "aws", instanceId: gpu.instanceId } });
+    expect(result.plan).not.toHaveProperty("gpu.identityFile");
   });
 
   it("migrates foundation AWS placement without adding unsupported adapter settings", async () => {

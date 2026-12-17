@@ -12,8 +12,6 @@ import {
   parseSlashCommand,
   renderShellBanner,
   renderShellPrompt,
-  renderSubmittedShellInput,
-  resetShellPromptStyle,
   routeShellCommand,
   shouldStartInteractiveShell,
   tokenizeShellInput,
@@ -22,7 +20,6 @@ import {
   type ShellSessionIO,
 } from "../shell.js";
 import { createCommandCompleter } from "../command-catalog.js";
-import { MASCOT_WIDTH, mascotMark, renderMascot } from "../mascot.js";
 import type { ShellContext } from "../shell-context.js";
 import type { LiveUsage } from "../local-runtime/live-usage.js";
 import { terminalWidth } from "../terminal-markdown.js";
@@ -285,108 +282,35 @@ function specContext(cwd: string, spec: ShellContext["spec"]): ShellContext {
 }
 
 describe("renderShellBanner", () => {
-  it("shows the logo mark, the heading, context, controls, and version", () => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: resolve("/tmp/local-project"),
-      context: fakeContext(resolve("/tmp/local-project")),
-      version: "0.6.0",
-    });
-    const rows = banner.trimEnd().split("\n");
-    expect(rows[1]).toContain("TT");
-    expect(rows[3]).toContain("/____/");
-    expect(banner).toContain("v0.6.0");
-    expect(banner).toContain("TT ›");
-    expect(banner).toContain("agent not configured");
-    expect(banner).toContain("workflow model model_abc123");
-    expect(banner).toContain("ctrl+c stop");
-    expect(banner).toContain("Connect a model with /login and /model");
-    expect(banner).toContain("Workflow commands work now");
-    expect(banner).not.toContain("MACHINE");
-  });
+  function banner(context: ShellContext, columns?: number) {
+    return stripVTControlCharacters(renderShellBanner({
+      mode: "local", modeSource: "default-local", cwd: "/p", agent: context.agent,
+    }, columns)).trimEnd();
+  }
 
-  it("points at the spec once a provider and model are selected", () => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: resolve("/tmp/local-project"),
-      context: specContext(resolve("/tmp/local-project"), {
-        path: "/tmp/local-project/tunedtensor.json",
-        name: "Support triage",
-        baseModel: "Qwen/Qwen3.5-2B",
-        exampleCount: 120,
-        parseError: false,
-      }),
-      version: "0.6.0",
-    });
-    expect(banner).toContain("spec Support triage · Qwen/Qwen3.5-2B · 120 examples");
-    expect(banner).toContain("What would you like to work on?");
-    expect(banner).not.toContain("Connect a model");
-  });
-
-  it.each([
-    [undefined, /Describe it and I'll draft a spec/],
-    [{ path: "/p/tunedtensor.json", parseError: true }, /doesn't parse/],
-    [{ path: "/p/tunedtensor.json", name: "Tiny", exampleCount: 4, parseError: false }, /You have 4 examples/],
-    [{ path: "/p/tunedtensor.json", name: "Dataset", exampleCount: 3, hasPrebuiltDataset: true, parseError: false }, /uses a prebuilt dataset/],
-  ])("suggests the next step for %o", (spec, message) => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: "/p",
-      context: specContext("/p", spec as ShellContext["spec"]),
-    });
-    expect(banner).toMatch(message);
-  });
-
-  it("adds live GPU, CPU and memory use with a fine-tune verdict", () => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: "/p",
-      context: specContext("/p", {
-        path: "/p/tunedtensor.json",
-        name: "Tiny",
-        baseModel: "Qwen/Qwen3.5-2B",
-        exampleCount: 40,
-        parseError: false,
-      }),
-      usage: { ...liveUsage, platform: "linux", arch: "x64" },
-    }, 100);
-    expect(banner).toContain("MACHINE");
-    expect(banner).toMatch(/GPU\s+GeForce RTX 4090/);
-    expect(banner).toContain("42%");
-    expect(banner).toContain("VRAM 6.0/24.0 GiB");
-    expect(banner).toContain("16× Ryzen 9 7950X");
-    expect(banner).toContain("26.0/64.0 GiB");
-    expect(banner).toMatch(/LoRA Qwen3\.5-2B: Needs verification/);
-    expect(banner).toContain("/system for details and next steps");
-  });
-
-  it("omits the version when none is provided", () => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: resolve("/tmp/local-project"),
-      context: fakeContext(resolve("/tmp/local-project")),
-    });
-    expect(banner).toContain("TT");
-    expect(banner).not.toContain("v0");
-  });
-
-  it("keeps every row within a narrow terminal", () => {
-    const banner = renderShellBanner({
-      mode: "local",
-      modeSource: "default-local",
-      cwd: "/p",
-      context: fakeContext("/p"),
-      usage: liveUsage,
-      version: "0.6.0",
-    }, 50);
-    for (const row of banner.split("\n")) {
-      expect(terminalWidth(row)).toBeLessThanOrEqual(50);
+  it("keeps the TT logo and setup shortcuts without a dashboard", () => {
+    const originalLevel = chalk.level;
+    try {
+      for (const level of [0, 3] as const) {
+        chalk.level = level;
+        const rows = banner(fakeContext("/p")).split("\n");
+        expect(rows).toHaveLength(4);
+        expect(rows[0]).toBe(level === 0 ? "   _____" : "  ⠰⣶⠒⠒⢦⡀");
+        expect(rows[1]).toMatch(/  TT$/);
+        expect(rows[2]).toContain("/login · /model · /help");
+      }
+    } finally {
+      chalk.level = originalLevel;
     }
+  });
+
+  it("shows just the selected chat model and help even with a project", () => {
+    const context = specContext("/p", { path: "/p/tunedtensor.json", name: "Support", exampleCount: 4, parseError: false });
+    expect(banner(context)).toContain("anthropic/claude-sonnet-4-5 · /help");
+    expect(banner(context)).not.toMatch(/Support|MACHINE|WHAT YOU CAN DO/);
+    for (const row of banner(context, 40).split("\n")) expect(terminalWidth(row)).toBeLessThanOrEqual(40);
+    expect(terminalWidth(banner(context, 30))).toBeLessThanOrEqual(30);
+    expect(banner(context, 20)).toBe("TT · /help");
   });
 });
 
@@ -399,87 +323,6 @@ describe("renderShellPrompt", () => {
       expect(prompt).toContain("›");
       expect(prompt).not.toContain("\u001b[48;");
       expect(prompt).not.toContain("\u001b[K");
-      expect(resetShellPromptStyle()).toBe("");
-    } finally {
-      chalk.level = originalLevel;
-    }
-  });
-
-  it.each([
-    [1, "\u001b[100m"],
-    [2, "\u001b[48;5;239m"],
-    [3, "\u001b[48;2;60;62;84m"],
-  ] as const)("repaints submitted input at color level %i", (level, background) => {
-    const originalLevel = chalk.level;
-    chalk.level = level;
-    try {
-      const submitted = renderSubmittedShellInput("hello");
-      expect(submitted).toContain("›");
-      expect(submitted).toContain("hello");
-      expect(submitted).toContain(background);
-      expect(submitted).toContain("\u001b[K\u001b[0m\r\n");
-      expect(submitted).toMatch(/^\u001b\[1A\r\u001b\[2K/);
-      expect(renderSubmittedShellInput("too long", 5)).toBe("");
-      const wrapped = renderSubmittedShellInput("a question that wraps", 10);
-      expect(wrapped).toMatch(/^\u001b\[3A\r\u001b\[J/);
-      expect(stripVTControlCharacters(wrapped)).toContain(" › a ");
-      expect(renderSubmittedShellInput("safe\u001b[31m", 80)).not.toContain("[31m");
-      const padded = renderSubmittedShellInput("hello", 20);
-      expect(padded).toContain(`${"▄".repeat(20)}\u001b[0m\r\n`);
-      expect(padded).toContain(`${"▀".repeat(20)}\u001b[0m\r\n`);
-      expect(padded.indexOf("▄")).toBeLessThan(padded.indexOf("hello"));
-      expect(padded.indexOf("hello")).toBeLessThan(padded.indexOf("▀"));
-      const hanging = renderSubmittedShellInput("the quick brown fox jumps over the lazy dog", 24);
-      expect(hanging).toMatch(/m {2}\u001b\[[\d;]+m jumps over the lazy ?\u001b\[K/);
-    } finally {
-      chalk.level = originalLevel;
-    }
-  });
-
-  it.each([
-    [10, "a question that wraps"],
-    [24, "https://example.com/a/very/long/unbroken/path"],
-    [24, "模型".repeat(20)],
-    [25, "模型".repeat(30)],
-    [24, "keep  repeated   spaces in the submitted command"],
-  ])("keeps submitted content inside a %i-column surface", (columns, input) => {
-    const originalLevel = chalk.level;
-    chalk.level = 3;
-    try {
-      const rendered = stripVTControlCharacters(renderSubmittedShellInput(input, columns));
-      const rows = rendered.split("\r\n").slice(0, -1).map((row) => row.replace(/^\r/, ""));
-      expect(rows[0]).toBe("▄".repeat(columns));
-      expect(rows.at(-1)).toBe("▀".repeat(columns));
-      const content = rows.slice(1, -1);
-      expect(content.length).toBeGreaterThan(1);
-      expect(content[0]).toMatch(/^ › /);
-      expect(content.slice(1).every((row) => row.startsWith("   "))).toBe(true);
-      expect(content.map((row) => row.slice(3)).join("")).toBe(input);
-      expect(content.every((row) => terminalWidth(row) < columns)).toBe(true);
-      if (columns === 25) expect(renderSubmittedShellInput(input, columns)).toMatch(/^\u001b\[6A/);
-    } finally {
-      chalk.level = originalLevel;
-    }
-  });
-
-  it.each([0, 1, 5, -1, 12.5, Number.NaN, Number.POSITIVE_INFINITY])(
-    "leaves readline input intact at an unusable width of %s",
-    (columns) => {
-      const originalLevel = chalk.level;
-      chalk.level = 3;
-      try {
-        expect(renderSubmittedShellInput("hello", columns)).toBe("");
-      } finally {
-        chalk.level = originalLevel;
-      }
-    },
-  );
-
-  it.each(["a\tb", "a\rb", "a\nb"])("leaves non-linear input intact: %j", (input) => {
-    const originalLevel = chalk.level;
-    chalk.level = 3;
-    try {
-      expect(renderSubmittedShellInput(input, 80)).toBe("");
     } finally {
       chalk.level = originalLevel;
     }
@@ -490,15 +333,14 @@ describe("renderShellPrompt", () => {
     chalk.level = 0;
     try {
       expect(renderShellPrompt()).toBe("› ");
-      expect(renderSubmittedShellInput("hello")).toBe("");
-      expect(resetShellPromptStyle()).toBe("");
     } finally {
       chalk.level = originalLevel;
     }
   });
 });
 
-describe("TunedTensorShellSession", () => {  it("routes commands locally and recovers from parse errors", async () => {
+describe("TunedTensorShellSession", () => {
+  it("routes commands locally and recovers from parse errors", async () => {
     const requests: ShellCommandRequest[] = [];
     const stdout: string[] = [];
     const stderr: string[] = [];
@@ -1040,14 +882,28 @@ describe("spec and machine views in the shell", () => {
     }
   });
 
-  it("samples live usage for the banner and on /system", async () => {
+  it("reads project and store state only when requested", async () => {
+    const contextProvider = vi.fn(async ({ cwd }) => fakeContext(cwd));
+    const shell = await createShellSession({
+      contextProvider, runner: vi.fn(), io: { write: vi.fn(), writeError: vi.fn(), clear: vi.fn() },
+    });
+    shell.banner();
+    await shell.handleLine("/help");
+    await shell.handleLine("info");
+    expect(contextProvider).not.toHaveBeenCalled();
+    await shell.handleLine("/status");
+    await shell.handleLine("/context");
+    expect(contextProvider).toHaveBeenCalledTimes(2);
+  });
+
+  it("samples live usage only on demand", async () => {
     const probe = vi.fn(async () => liveUsage);
     const { created, stdout, stderr } = session(resolve("/tmp/local-project"), probe);
     const shell = await created;
-    expect(probe).toHaveBeenCalledTimes(1);
-    expect(stripVTControlCharacters(shell.banner())).toContain("MACHINE");
+    expect(probe).not.toHaveBeenCalled();
+    expect(stripVTControlCharacters(shell.banner())).not.toContain("MACHINE");
     await shell.handleLine("/system");
-    expect(probe).toHaveBeenCalledTimes(2);
+    expect(probe).toHaveBeenCalledTimes(1);
     const text = stripVTControlCharacters(stdout.join(""));
     expect(text).toContain("CERTIFIED BASE MODELS");
     expect(text).toMatch(/✓ Qwen\/Qwen3\.5-2B/);
@@ -1061,27 +917,5 @@ describe("spec and machine views in the shell", () => {
     expect(stripVTControlCharacters(shell.banner())).not.toContain("MACHINE");
     await shell.handleLine("/system");
     expect(failing.stderr.join("")).toMatch(/Live machine usage is unavailable/);
-  });
-});
-
-describe("the TT logo mark", () => {
-  it("keeps the stack monochrome and aligned with or without color", () => {
-    const level = chalk.level;
-    try {
-      for (const mode of [0, 1, 2, 3] as const) {
-        chalk.level = mode;
-        const mark = renderMascot();
-        expect(mark).toHaveLength(4);
-        for (const row of mark) {
-          expect(terminalWidth(row)).toBe(MASCOT_WIDTH);
-          expect(stripVTControlCharacters(row)).toBe(row);
-        }
-        expect(mark[0]).toContain(mode === 0 ? "_____" : "⠰⣶⠒⠒⢦⡀");
-        expect(mascotMark()).toBe(mode === 0 ? "=" : "▱");
-        expect(terminalWidth(mascotMark())).toBe(1);
-      }
-    } finally {
-      chalk.level = level;
-    }
   });
 });

@@ -1,22 +1,14 @@
 import { spawn } from "node:child_process";
 import { constants as osConstants } from "node:os";
 import { Command } from "commander";
-import {
-  type AgentConversationClient,
-} from "./agent-client.js";
-import { createLocalAgentClient, type LocalPiAgent, type LocalPiAgentOptions } from "./local-agent-client.js";
-import { LocalAgentStore } from "./agent-store.js";
-import { createPiModelRuntime, readStoredProviderSecrets, type AgentModelRuntime } from "./agent-model.js";
+import type { AgentConversationClient } from "./agent-client.js";
+import type { LocalPiAgent, LocalPiAgentOptions } from "./local-agent-client.js";
+import type { LocalAgentStore } from "./agent-store.js";
+import type { AgentModelRuntime } from "./agent-model.js";
 import type { AgentToolApi } from "./agent-tools.js";
 import { getAgentSelection, getAgentConfigDir, getConfigRevision } from "./config.js";
-import { TunedTensorAgentSession } from "./agent.js";
 import { executeLocalCommand } from "./local-runner.js";
-import {
-  shouldStartInteractiveShell,
-  startInteractiveShell,
-  type ShellCommandRequest,
-  type ShellCommandResult,
-} from "./shell.js";
+import type { startInteractiveShell, ShellCommandResult } from "./shell.js";
 import { registerCommandTree, childEnvironment } from "./command-tree.js";
 import { isJsonMode, setJsonMode } from "./output.js";
 import { createBackgroundRunExecutor, type BackgroundRunExecutor } from "./local-background-run-action.js";
@@ -85,6 +77,9 @@ async function createDefaultAgentClient(
       "The local agent is not configured. Use /login and /model to choose your own model provider. Workflow commands need no agent.",
     );
   }
+  const { createLocalAgentClient } = await import("./local-agent-client.js");
+  const { LocalAgentStore } = await import("./agent-store.js");
+  const { readStoredProviderSecrets } = await import("./agent-model.js");
   const modelRuntime = await getModelRuntime();
   const providerSecrets = Object.entries(env)
     .filter(([name, value]) => value && /(?:API_KEY|TOKEN|SECRET)$/i.test(name))
@@ -129,7 +124,7 @@ function createModelRuntimeGetter(
     const fingerprint = agentConfigFingerprint(env);
     if (!promise || builtFingerprint !== fingerprint) {
       builtFingerprint = fingerprint;
-      const attempt = createPiModelRuntime();
+      const attempt = import("./agent-model.js").then(({ createPiModelRuntime }) => createPiModelRuntime());
       promise = attempt;
       attempt.catch(() => { if (promise === attempt) promise = undefined; });
     }
@@ -260,50 +255,11 @@ export function createProgram(
 ): Command {
   const program = new Command();
   const env = runtime.env ?? process.env;
-  const invokeSelf = runtime.runSelfCommand ?? runSelfCommand;
   const invokeLocal = runtime.runLocalCommand ?? executeLocalCommand;
-  const launchShell = runtime.startShell ?? startInteractiveShell;
   const cwd = runtime.cwd ?? process.cwd();
   const getModelRuntime = createModelRuntimeGetter(runtime, () => childEnvironment(program.opts(), env));
 
-  const shellRunner = async (
-    request: ShellCommandRequest,
-  ): Promise<ShellCommandResult> => {
-    const root = program.opts<{ color?: boolean }>();
-    return await invokeSelf(request.args, {
-      cwd: request.cwd,
-      env: childEnvironment(root, env),
-      entrypoint: runtime.argv?.[1],
-    });
-  };
-
-  const openShell = async (): Promise<void> => {
-    const root = program.opts<{ color?: boolean }>();
-    const shellEnvironment = childEnvironment(root, env);
-    const output = runtime.stdout ?? process.stdout;
-    const error = runtime.stderr ?? process.stderr;
-    const agent = createShellAgent({
-      client: runtime.agentClient ?? createLazyDefaultAgentClient(
-        runtime,
-        shellEnvironment,
-        cwd,
-        getModelRuntime,
-      ),
-      output,
-      error,
-    });
-    await launchShell({
-      runner: shellRunner,
-      agent,
-      input: runtime.stdin ?? process.stdin,
-      output,
-      error,
-      cwd,
-      env: shellEnvironment,
-      version,
-      agentModelRuntime: getModelRuntime,
-    });
-  };
+  const openShell = () => launchShell(runtime, childEnvironment(program.opts(), env), getModelRuntime);
 
   return registerCommandTree(program, version, {
     cwd, env, argv: runtime.argv, stdin: runtime.stdin, stdout: runtime.stdout, stderr: runtime.stderr,
@@ -311,27 +267,34 @@ export function createProgram(
   });
 }
 
-function createShellAgent(options: {
-  client: AgentConversationClient;
-  output: NodeJS.WritableStream;
-  error: NodeJS.WritableStream;
-}): TunedTensorAgentSession {
-  const terminal = options.output as NodeJS.WritableStream & { isTTY?: boolean; columns?: number };
-  return new TunedTensorAgentSession({
-    client: options.client,
+async function launchShell(runtime: CliRuntime, env: NodeJS.ProcessEnv, getModelRuntime: () => Promise<AgentModelRuntime>) {
+  const { startInteractiveShell } = await import("./shell.js");
+  const { TunedTensorAgentSession } = await import("./agent.js");
+  const cwd = runtime.cwd ?? process.cwd();
+  const output = runtime.stdout ?? process.stdout;
+  const error = runtime.stderr ?? process.stderr;
+  const client = runtime.agentClient ?? createLazyDefaultAgentClient(runtime, env, cwd, getModelRuntime);
+  const terminal = output as NodeJS.WritableStream & { isTTY?: boolean; columns?: number };
+  const agent = new TunedTensorAgentSession({
+    client,
     io: {
       live: terminal.isTTY === true,
       columns: () => terminal.columns,
       write(text) {
-        options.output.write(text);
+        output.write(text);
       },
       writeError(text) {
-        options.error.write(text);
+        error.write(text);
       },
       clear() {
-        options.output.write("\u001b[2J\u001b[H");
+        output.write("\u001b[2J\u001b[H");
       },
     },
+  });
+  const invoke = runtime.runSelfCommand ?? runSelfCommand;
+  await (runtime.startShell ?? startInteractiveShell)({
+    runner: request => invoke(request.args, { cwd: request.cwd, env, entrypoint: runtime.argv?.[1] }),
+    agent, input: runtime.stdin ?? process.stdin, output, error, cwd, env, agentModelRuntime: getModelRuntime,
   });
 }
 
@@ -344,14 +307,13 @@ export async function runCli(
   const args = argv.slice(2);
 
   if (
-    shouldStartInteractiveShell({
+    args.length === 0 && (await import("./shell.js")).shouldStartInteractiveShell({
       args,
       stdinIsTTY: runtime.stdinIsTTY ?? process.stdin.isTTY,
       stdoutIsTTY: runtime.stdoutIsTTY ?? process.stdout.isTTY,
       env,
     })
   ) {
-    const output = runtime.stdout ?? process.stdout;
     const error = runtime.stderr ?? process.stderr;
     let update: Awaited<ReturnType<NonNullable<CliRuntime["checkForUpdate"]>>> = null;
     try {
@@ -366,36 +328,7 @@ export async function runCli(
     if (update) {
       error.write(`${formatCliUpdateNotice(update)}\n\n`);
     }
-    const invokeSelf = runtime.runSelfCommand ?? runSelfCommand;
-    const getModelRuntime = createModelRuntimeGetter(runtime);
-    const agent = createShellAgent({
-      client: runtime.agentClient ?? createLazyDefaultAgentClient(
-        runtime,
-        env,
-        runtime.cwd ?? process.cwd(),
-        getModelRuntime,
-      ),
-      output,
-      error,
-    });
-    await (runtime.startShell ?? startInteractiveShell)({
-      runner: async (request) => await invokeSelf(
-        request.args,
-        {
-          cwd: request.cwd,
-          env,
-          entrypoint: argv[1],
-        },
-      ),
-      agent,
-      input: runtime.stdin ?? process.stdin,
-      output,
-      error,
-      cwd: runtime.cwd ?? process.cwd(),
-      env,
-      version,
-      agentModelRuntime: getModelRuntime,
-    });
+    await launchShell({ ...runtime, argv }, env, createModelRuntimeGetter(runtime));
     return;
   }
 

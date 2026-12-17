@@ -25,6 +25,7 @@ const pipeline = { "--spec": "file", "--file": "file" } as const;
 const maskNotice = "Processes local text. Review for missed identifiers before using the output.";
 export const commandPolicies = new Map<string, Policy>([
   ["shell", { notice: "Open another interactive TT terminal. Only the person at the terminal supplies its input." }],
+  ["commands", {}], ["commands describe", { positional: ["value"] }],
   ["info", {}], ["status", {}], ["hardware", { flags: { "--quick": "switch" } }],
   ["init", { flags: { "--name": "value", "--engine": "id", "--model": "id", "--output": "new", "--profile": "id" } }],
   ["validate", spec], ["doctor", { ...spec, notice: "Checks the configured host, including any user-owned remote GPU." }],

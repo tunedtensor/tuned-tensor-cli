@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { WindowsWorkspace } from "./windows-workspace.js";
-import { canonicalWorkspace, fingerprintWorkspace, LocalSpecMutationError } from "./local-spec-workspace.js";
+import { assertSpecWriteSupported, canonicalWorkspace, fingerprintWorkspace, LocalSpecMutationError } from "./local-spec-workspace.js";
 import { parseLocalRunInput, specHash, validateBehaviorSpec, type SpecValidation } from "./local-runtime/local-project.js";
 
 import { pipelineForRunInput } from "./pipeline.js";
@@ -180,6 +180,7 @@ export interface SpecUpdate {
 }
 
 export async function prepareSpecUpdate(workspaceRoot: string, specPath: string, expectedSha256: string, changes: unknown) {
+  assertSpecWriteSupported();
   const current = await inspectLocalSpec(workspaceRoot, specPath);
   if (current.sha256 !== expectedSha256) throw new Error("The behavior spec changed; inspect it and prepare the edit again.");
   if (!isObject(current.document)) throw new Error("Repair the spec JSON before preparing an edit.");

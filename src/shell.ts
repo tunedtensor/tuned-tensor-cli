@@ -1,5 +1,5 @@
 import chalk from "chalk";
-import { sanitizeTerminalText, terminalWidth } from "./terminal-markdown.js";
+import { sanitizeTerminalText } from "./terminal-markdown.js";
 import { reviewSpec } from "./commands/spec.js";
 import { inspectLocalSpec } from "./spec-workspace.js";
 import {
@@ -10,14 +10,12 @@ import {
   resolveSpecSection,
 } from "./spec-view.js";
 import { renderBanner, renderMachinePanel } from "./shell-view.js";
-import { mascotFarewell } from "./mascot.js";
 import { sampleLiveUsage, type LiveUsage } from "./local-runtime/live-usage.js";
 import type { AgentAction } from "./agent-client.js";
 import { stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { createInterface, type Interface } from "node:readline";
-import { stripVTControlCharacters } from "node:util";
 import {
   COMMAND_CATALOG,
   SLASH_COMMANDS,
@@ -27,6 +25,7 @@ import {
 } from "./command-catalog.js";
 import {
   discoverShellContext,
+  readShellAgent,
   formatShellContext,
   formatShellStatus,
   type ShellContext,
@@ -385,9 +384,8 @@ export interface CreateShellSessionOptions {
   cwd?: string;
   env?: Readonly<NodeJS.ProcessEnv>;
   contextProvider?: ShellContextProvider;
-  version?: string;
   agentModelRuntime?: () => Promise<AgentModelRuntime>;
-  /** Samples live GPU, CPU and memory use for the banner and /system. */
+  /** Samples live GPU, CPU and memory use only on /system. */
   systemProbe?: () => Promise<LiveUsage>;
   /** Current terminal width, for layouts that adapt to it. */
   columns?: () => number | undefined;
@@ -397,9 +395,7 @@ export interface ShellSessionSnapshot {
   mode: WorkflowMode;
   modeSource: TargetSource;
   cwd: string;
-  context: ShellContext;
-  version?: string;
-  usage?: LiveUsage;
+  agent?: ShellContext["agent"];
 }
 
 export type ShellLineAction = "continue" | "exit";
@@ -414,51 +410,6 @@ function errorMessage(error: unknown): string {
 const successMark = (): string => chalk.green("✓");
 const errorMark = (): string => chalk.red("✗");
 const accent = chalk.hex("#8B5CF6");
-const ANSI_BOLD = "\u001b[1m";
-const ANSI_BOLD_OFF = "\u001b[22m";
-const ANSI_CLEAR_LINE = "\u001b[2K";
-const ANSI_CLEAR_TO_END = "\u001b[K";
-const ANSI_CLEAR_DOWN = "\u001b[J";
-const ANSI_CURSOR_UP = "\u001b[1A";
-const ANSI_RESET = "\u001b[0m";
-
-/**
- * Submitted input is repainted as a lifted surface: a raised background with
- * half-row padding above and below, drawn with ▄/▀ in the surface color so
- * the block reads as one card without costing two full rows.
- */
-function inputColorCodes(): {
-  background: string;
-  /** Foreground in the surface color, for the half-row padding. */
-  edge: string;
-  accent: string;
-  text: string;
-} | null {
-  if (chalk.level === 0) return null;
-  if (chalk.level === 1) {
-    return {
-      background: "\u001b[100m",
-      edge: "\u001b[90m",
-      accent: "\u001b[95m",
-      text: "\u001b[97m",
-    };
-  }
-  if (chalk.level === 2) {
-    return {
-      background: "\u001b[48;5;239m",
-      edge: "\u001b[38;5;239m",
-      accent: "\u001b[38;5;183m",
-      text: "\u001b[38;5;255m",
-    };
-  }
-  return {
-    background: "\u001b[48;2;60;62;84m",
-    edge: "\u001b[38;2;60;62;84m",
-    accent: "\u001b[38;2;196;181;253m",
-    text: "\u001b[38;2;245;243;255m",
-  };
-}
-
 const SPEC_USAGE = `Usage: /spec [${SPEC_SECTIONS.join("|")}|show|diff|validate|history] [path/to/tunedtensor.json]`;
 
 /** Label width used by formatShellStatus/formatShellContext. */
@@ -541,18 +492,8 @@ function helpText(mode: WorkflowMode, query?: string, palette = false): string {
   return `${lines.join("\n")}\n`;
 }
 
-function activeModelLabel(snapshot: ShellSessionSnapshot): string {
-  return snapshot.context.local.activeModelId ?? "base";
-}
-
 export function renderShellBanner(snapshot: ShellSessionSnapshot, columns?: number): string {
-  return renderBanner({
-    version: snapshot.version,
-    context: snapshot.context,
-    activeModel: activeModelLabel(snapshot),
-    usage: snapshot.usage,
-    columns,
-  });
+  return renderBanner(snapshot.agent, columns);
 }
 
 export function renderShellPrompt(): string {
@@ -561,94 +502,9 @@ export function renderShellPrompt(): string {
   return `${accent.bold("›")} `;
 }
 
-/** Wrap literal input without losing spaces or letting long tokens overflow. */
-function wrapSubmittedInput(input: string, width: number): string[] {
-  const chars = Array.from(input);
-  const lines: string[] = [];
-  let start = 0;
-  while (start < chars.length) {
-    let end = start;
-    let cells = 0;
-    let lastSpace = start;
-    while (end < chars.length) {
-      const charWidth = terminalWidth(chars[end]!);
-      if (cells + charWidth > width) break;
-      cells += charWidth;
-      if (chars[end] === " ") lastSpace = end + 1;
-      end++;
-    }
-    // Prefer word boundaries, keeping the separating spaces on the old row.
-    if (end < chars.length && lastSpace > start) end = lastSpace;
-    lines.push(chars.slice(start, end).join(""));
-    start = end;
-  }
-  return lines.length ? lines : [""];
-}
-
-export function renderSubmittedShellInput(input: string, columns?: number): string {
-  const colors = inputColorCodes();
-  if (!colors) return "";
-  const safeInput = stripVTControlCharacters(input)
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, "");
-  // Tabs and explicit line breaks need cursor accounting beyond cell width.
-  if (/[\t\r\n]/.test(safeInput)) return "";
-  if (columns !== undefined && (!Number.isInteger(columns) || columns < 6)) return "";
-  // Readline wrapped a long entry over several rows; repaint all of them so a
-  // long question keeps the same surface as a short one.
-  let rows = 1;
-  if (columns) {
-    let width = 0;
-    for (const char of `› ${safeInput}`) {
-      const cells = terminalWidth(char);
-      // Readline leaves the final cell empty if a wide character cannot fit.
-      if (cells === 2 && width % columns === columns - 1) width++;
-      width += cells;
-    }
-    // An entry that exactly fills its last row leaves the cursor in the
-    // terminal's pending-wrap state, where the row count is ambiguous.
-    if (width % columns === 0) return "";
-    rows = Math.ceil(width / columns);
-  }
-  // Wrap inside the surface so continuation rows hang under the text.
-  const lines = columns ? wrapSubmittedInput(safeInput, columns - 4) : [safeInput];
-  const content = lines.map((line, index) => {
-    return [
-      colors.background,
-      index === 0 ? `${colors.accent}${ANSI_BOLD} ›${ANSI_BOLD_OFF}` : "  ",
-      colors.text,
-      " ",
-      line,
-      // Wrapping reserves a right-hand cell, so erase never hits pending wrap.
-      ANSI_CLEAR_TO_END,
-      ANSI_RESET,
-      "\r\n",
-    ].join("");
-  }).join("");
-  // Half-row padding needs the terminal width; without it the content row
-  // alone still forms a closed surface.
-  const edge = (glyph: string) => columns
-    ? `${colors.edge}${glyph.repeat(columns)}${ANSI_RESET}\r\n`
-    : "";
-  return [
-    rows === 1 ? ANSI_CURSOR_UP : `\u001b[${rows}A`,
-    "\r",
-    rows === 1 ? ANSI_CLEAR_LINE : ANSI_CLEAR_DOWN,
-    edge("▄"),
-    content,
-    edge("▀"),
-  ].join("");
-}
-
-export function resetShellPromptStyle(): string {
-  return "";
-}
-
 export class TunedTensorShellSession {
   private readonly mode: WorkflowMode = "local";
   private readonly modeSource: TargetSource = "default-local";
-  private cwd: string;
-  private context: ShellContext;
-  private usage: LiveUsage | undefined;
 
   private constructor(
     private readonly runner: ShellCommandRunner,
@@ -656,49 +512,30 @@ export class TunedTensorShellSession {
     private readonly agent: ShellAgent | undefined,
     private readonly env: Readonly<NodeJS.ProcessEnv>,
     private readonly contextProvider: ShellContextProvider,
-    private readonly version: string | undefined,
+    private selection: ShellContext["agent"],
     private readonly agentModelRuntime: (() => Promise<AgentModelRuntime>) | undefined,
     private readonly systemProbe: (() => Promise<LiveUsage>) | undefined,
     private readonly columns: () => number | undefined,
-    initialContext: ShellContext,
-  ) {
-    this.cwd = initialContext.cwd;
-    this.context = initialContext;
-  }
+    private cwd: string,
+  ) {}
 
   static async create(
     options: CreateShellSessionOptions,
   ): Promise<TunedTensorShellSession> {
     const env = options.env ?? process.env;
     const cwd = resolve(options.cwd ?? process.cwd());
-    const contextProvider = options.contextProvider
-      ?? ((input) => discoverShellContext(input));
-    const initialContext = await contextProvider({ cwd, env });
-    const session = new TunedTensorShellSession(
+    return new TunedTensorShellSession(
       options.runner,
       options.io,
       options.agent,
       env,
-      contextProvider,
-      options.version,
+      options.contextProvider ?? discoverShellContext,
+      await readShellAgent(env),
       options.agentModelRuntime,
       options.systemProbe,
       options.columns ?? (() => undefined),
-      initialContext,
+      cwd,
     );
-    await session.sampleSystem();
-    return session;
-  }
-
-  /** Refresh live machine usage; a failed probe only hides the panel. */
-  private async sampleSystem(): Promise<LiveUsage | undefined> {
-    if (!this.systemProbe) return undefined;
-    try {
-      this.usage = await this.systemProbe();
-    } catch {
-      this.usage = undefined;
-    }
-    return this.usage;
   }
 
   interruptAgent(): boolean {
@@ -710,9 +547,7 @@ export class TunedTensorShellSession {
       mode: this.mode,
       modeSource: this.modeSource,
       cwd: this.cwd,
-      context: this.context,
-      version: this.version,
-      usage: this.usage,
+      agent: this.selection,
     };
   }
 
@@ -735,9 +570,8 @@ export class TunedTensorShellSession {
     }
   }
 
-  private async refreshContext(): Promise<void> {
-    this.context = await this.contextProvider({ cwd: this.cwd, env: this.env });
-    this.cwd = this.context.cwd;
+  private readContext(): Promise<ShellContext> {
+    return this.contextProvider({ cwd: this.cwd, env: this.env });
   }
 
   private writeLines(lines: string[]): void {
@@ -890,10 +724,9 @@ export class TunedTensorShellSession {
       }
       case "system": {
         assertNoArgs("system", command.args);
-        const usage = await this.sampleSystem();
+        const usage = await this.systemProbe?.().catch(() => undefined);
         if (!usage) throw new ShellParseError("Live machine usage is unavailable in this session.");
-        await this.refreshContext();
-        this.writeLines(renderMachinePanel(usage, this.context, { columns: this.columns(), detailed: true }));
+        this.writeLines(renderMachinePanel(usage, await this.readContext(), { columns: this.columns(), detailed: true }));
         return "continue";
       }
       case "palette":
@@ -904,18 +737,15 @@ export class TunedTensorShellSession {
         return "continue";
       case "status":
         assertNoArgs("status", command.args);
-        await this.refreshContext();
-        this.writeLines(styleDetailLines(formatShellStatus(this.context)));
+        this.writeLines(styleDetailLines(formatShellStatus(await this.readContext())));
         return "continue";
       case "context":
         assertNoArgs("context", command.args);
-        await this.refreshContext();
-        this.writeLines(styleDetailLines(formatShellContext(this.context)));
+        this.writeLines(styleDetailLines(formatShellContext(await this.readContext())));
         return "continue";
       case "model": {
         const runtime = await this.requireAgentModelRuntime();
         if (command.args.length === 0) {
-          await this.refreshContext();
           this.writeLines(this.renderAgentModel(runtime));
           return "continue";
         }
@@ -925,7 +755,6 @@ export class TunedTensorShellSession {
         const target = command.args[0]!;
         const slash = target.indexOf("/");
         if (slash <= 0) {
-          await this.refreshContext();
           this.writeLines(this.renderAgentModel(runtime, target));
           return "continue";
         }
@@ -937,7 +766,7 @@ export class TunedTensorShellSession {
         const provider = target.slice(0, slash);
         const model = target.slice(slash + 1);
         const result = setAgentModel(runtime, this.env, provider, model);
-        await this.refreshContext();
+        this.selection = result.selection;
         const note = result.adjustedThinking
           ? ` — thinking set to ${result.selection.thinking} for this model`
           : "";
@@ -981,7 +810,6 @@ export class TunedTensorShellSession {
         const label = provider.name !== provider.id ? provider.name : provider.id;
         const apiKey = await this.io.promptSecret(`${label} API key: `);
         const result = await loginAgentProvider(runtime, provider.id, apiKey);
-        await this.refreshContext();
         this.io.write(`${successMark()} Saved ${result.provider} credentials. Chat and /model can use this provider now.\n`);
         return "continue";
       }
@@ -1003,7 +831,6 @@ export class TunedTensorShellSession {
           throw new ShellParseError(`Not a directory: ${nextDirectory}`);
         }
         this.cwd = nextDirectory;
-        await this.refreshContext();
         this.io.write(`${successMark()} Directory: ${this.cwd}\n`);
         return "continue";
       }
@@ -1029,7 +856,6 @@ export class TunedTensorShellSession {
             mode: this.mode,
             workspaceRoot: this.cwd,
           });
-          await this.refreshContext();
           return "continue";
         }
       }
@@ -1055,7 +881,6 @@ export class TunedTensorShellSession {
           mode: this.mode,
           workspaceRoot: this.cwd,
         });
-        await this.refreshContext();
         return "continue";
       }
 
@@ -1066,7 +891,6 @@ export class TunedTensorShellSession {
         args: [...routed.args],
         cwd: this.cwd,
       });
-      await this.refreshContext();
       return "continue";
     } catch (error) {
       this.io.writeError(`${errorMark()} ${errorMessage(error)}\n`);
@@ -1090,7 +914,6 @@ export interface InteractiveShellOptions {
   cwd?: string;
   env?: Readonly<NodeJS.ProcessEnv>;
   requireTTY?: boolean;
-  version?: string;
   agentModelRuntime?: () => Promise<AgentModelRuntime>;
   systemProbe?: () => Promise<LiveUsage>;
 }
@@ -1231,7 +1054,6 @@ export async function startInteractiveShell(
     agent: options.agent,
     cwd: options.cwd,
     env: options.env,
-    version: options.version,
     agentModelRuntime: options.agentModelRuntime,
     systemProbe: options.systemProbe ?? (() => sampleLiveUsage({ env: { ...process.env, ...options.env } })),
     columns: () => (output as NodeJS.WritableStream & { columns?: number }).columns,
@@ -1257,12 +1079,12 @@ export async function startInteractiveShell(
   });
   readline.on("SIGINT", () => {
     if (session.interruptAgent()) {
-      output.write(`${resetShellPromptStyle()}\n`);
+      output.write("\n");
       return;
     }
     // In readline raw mode, Ctrl+C is a line-editing action. Clear the current
     // buffer and redraw instead of pausing or terminating the shell.
-    output.write(`${resetShellPromptStyle()}\n`);
+    output.write("\n");
     readline?.setPrompt(session.prompt());
     readline?.write(null, { ctrl: true, name: "u" });
   });
@@ -1271,17 +1093,11 @@ export async function startInteractiveShell(
   // it immediately instead of leaving follow-up questions silently buffered.
   let handlingLine = false;
   let pendingLines = 0;
-  readline.on("line", (line: string) => {
+  readline.on("line", () => {
     const queued = handlingLine || pendingLines > 0;
     pendingLines += 1;
     if (queued) {
       output.write("\nInput queued — waiting for the current operation to finish.\n");
-    } else {
-      // Repaint at submission time, before any intervening progress output.
-      output.write(renderSubmittedShellInput(
-        line,
-        (output as NodeJS.WritableStream & { columns?: number }).columns,
-      ));
     }
   });
 
@@ -1306,9 +1122,8 @@ export async function startInteractiveShell(
       }
     }
   } finally {
-    output.write(resetShellPromptStyle());
     readline.close();
-    output.write(`\n${mascotFarewell()}\n`);
+    output.write("\n");
   }
 }
 

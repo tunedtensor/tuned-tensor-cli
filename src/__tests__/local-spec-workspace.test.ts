@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Value } from "typebox/value";
 import {
+  assertSpecWriteSupported,
   createLocalSpecProject,
   fingerprintWorkspace,
   fingerprintWorkspaceInfo,
@@ -110,11 +111,17 @@ describe("local spec workspace", () => {
 
     expect(Value.Check(LocalProjectSpecSchema, spec)).toBe(true);
   });
+  it("explains unsupported secure writes before approval", () => {
+    expect(() => assertSpecWriteSupported("darwin")).toThrow(/tt init/);
+    expect(() => assertSpecWriteSupported("linux")).not.toThrow();
+    expect(() => assertSpecWriteSupported("win32")).not.toThrow();
+  });
+
   it("applies the shared behavior-spec rules to new specs", async () => {
     await expect(prepareLocalSpecProject(workspace, {
       ...spec,
       examples: [{ input: "Classify this.", output: "positive" }],
-    })).rejects.toThrow(/canonical tunedtensor\.json schema/i);
+    })).rejects.toThrow(/at least two examples/i);
     await expect(prepareLocalSpecProject(workspace, {
       ...spec,
       examples: [

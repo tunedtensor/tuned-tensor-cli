@@ -30,7 +30,7 @@ export async function reviewSpec(workspaceRoot: string, operation = "show", spec
     };
   }
   if (operation === "validate") {
-    return { ...identity, ...spec.validation, text: `${header}\n${diagnostics}` };
+    return { ...identity, scope: "document", ...spec.validation, text: `Document only · ${header}\n${diagnostics}` };
   }
 
   const history = await readSpecHistory(workspaceRoot, specPath);
@@ -59,7 +59,7 @@ export async function reviewSpec(workspaceRoot: string, operation = "show", spec
 }
 
 export function registerSpecCommands(program: Command, cwd: string) {
-  program.command("spec").description("Review the local behavior spec, validation, changes and history")
+  program.command("spec").description("Review the spec document, changes and history. Use pipeline validate for project settings")
     .argument("[operation]", `${SPEC_OPERATIONS.join(", ")}, or a section (${SPEC_SECTIONS.join(", ")})`, "show")
     .argument("[path]", "Workspace-relative tunedtensor.json", "tunedtensor.json")
     .action(async (operation: string, path: string) => {

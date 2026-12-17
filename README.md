@@ -206,6 +206,8 @@ See [runs, audit and serving](docs/runs-and-serving.md).
 | Command | What it does |
 | --- | --- |
 | `tt` | Open the conversational terminal |
+| `tt commands --json` | Discover installed commands, arguments and result formats |
+| `tt commands describe "pipeline run" --json` | Inspect an exact command contract |
 | `tt init` | Create a `tunedtensor.json` spec |
 | `tt spec view` | Show the spec in a readable form |
 | `tt hardware` | Show what this machine can train or serve |

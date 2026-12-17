@@ -9,11 +9,10 @@ import {
   mkdtemp,
   readFile,
   realpath,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, dirname, basename } from "node:path";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { EventEmitter } from "node:events";
 import {
@@ -215,7 +214,7 @@ describe("runLocalCommand", () => {
     (spec: string) => ["datasets", spec],
     (spec: string) => ["serve", "base", "--spec", spec, "--print-command"],
   ])(
-    "projects only the local spec fields into an adjacent temporary file",
+    "passes the original document unchanged to the strict runtime parser",
     async (command) => {
       const root = await testRoot();
       const entrypoint = await fakeEntrypoint(root);
@@ -250,28 +249,8 @@ describe("runLocalCommand", () => {
         specPath: string;
         spec: Record<string, unknown>;
       };
-      const projectedPath = result.projectedArgs.find((argument) =>
-        argument.includes(".tt-local-")
-      );
-
-      expect(projectedPath).toBeDefined();
-      expect(dirname(projectedPath!)).toBe(root);
-      expect(basename(projectedPath!)).toMatch(
-        /^\.tunedtensor\.json\.tt-local-/,
-      );
       expect(child.specPath).toBe(specPath);
-      expect(child.spec).not.toHaveProperty("eval_cases");
-      expect(child.spec).toMatchObject({
-        base_model: "Qwen/Qwen3.5-2B",
-        dataset_prebuilt: {
-          training: "data/train.jsonl",
-          validation: "data/validation.jsonl",
-        },
-      });
-      expect(result.droppedSpecKeys).toEqual(["eval_cases"]);
-      await expect(stat(projectedPath!)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
+      expect(child.spec).toEqual(original);
       expect(JSON.parse(await readFile(specPath, "utf8"))).toEqual(original);
     },
   );
@@ -300,8 +279,7 @@ describe("runLocalCommand", () => {
     });
 
     expect((result.json as { specPath: string }).specPath).toBe(specPath);
-    expect(result.projectedArgs).toEqual(["validate", specPath]);
-    expect(result.droppedSpecKeys).toEqual([]);
+    expect(result.args).toEqual(["validate", specPath]);
   });
 
   it("preserves native implicit serve-base semantics without injecting a spec", async () => {
@@ -322,12 +300,11 @@ describe("runLocalCommand", () => {
       },
     );
 
-    expect(result.projectedArgs).toEqual([
+    expect(result.args).toEqual([
       "serve",
       "base",
       "--print-command",
     ]);
-    expect(result.droppedSpecKeys).toEqual([]);
     expect((result.json as { specPath: string | null }).specPath).toBeNull();
   });
 
@@ -343,7 +320,7 @@ describe("runLocalCommand", () => {
     });
 
     expect(result.exitCode).toBe(0);
-    expect(result.projectedArgs).toEqual(["validate", "--help"]);
+    expect(result.args).toEqual(["validate", "--help"]);
     expect((result.json as { args: string[] }).args).toEqual([
       "validate",
       "--help",
@@ -371,7 +348,7 @@ describe("runLocalCommand", () => {
     });
 
     expect((result.json as { specPath: string }).specPath).toBe(requestPath);
-    expect(result.projectedArgs).toEqual(["validate", requestPath]);
+    expect(result.args).toEqual(["validate", requestPath]);
   });
 
   it("returns a structured setup failure instead of throwing", async () => {

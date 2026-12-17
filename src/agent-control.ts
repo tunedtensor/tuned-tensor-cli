@@ -265,7 +265,10 @@ export function setAgentModel(
   }
 
   const requested = { provider, model, thinking: requestedThinking };
-  const { thinking } = resolveAgentModelDefinition(runtime, requested, options.adjustThinking ?? true);
+  const { thinking, model: selected } = resolveAgentModelDefinition(runtime, requested, options.adjustThinking ?? true);
+  if (selected.contextWindow !== undefined && selected.contextWindow < 8192) {
+    throw new Error("TT chat needs at least 8192 tokens for tools and replies. Check the endpoint and models.json contextWindow.");
+  }
   const selection = { provider, model, thinking };
   resolveAgentModel(runtime, selection);
   updateConfig({ agent: selection });

@@ -28,7 +28,7 @@ function groupFor(path: string): CommandGroup {
     return op === "list" || op === "get" ? "Inspect" : "Serving";
   }
   if (root === "serve") return "Serving";
-  if (["runs", "assets", "agent", "hardware", "info", "status", "upgrade"].includes(root)) return "Inspect";
+  if (["commands", "runs", "assets", "agent", "hardware", "info", "status", "upgrade"].includes(root)) return "Inspect";
   if (root === "pipeline" && ["list", "status", "logs"].includes(op)) return "Inspect";
   return "Workflow";
 }
@@ -58,7 +58,7 @@ export function buildCommandCatalog(program: Command): CatalogCommand[] {
         }
       } else if (definition) {
         entries.push(localEntry(path, definition));
-      } else if (child.commands.length) {
+      } else if (child.commands.length && path !== "commands") {
         visit(child, path + " ");
       } else {
         const help = child.createHelp();
@@ -71,6 +71,7 @@ export function buildCommandCatalog(program: Command): CatalogCommand[] {
             [option.flags, option.mandatory ? "(required)" : "", help.optionDescription(option)].filter(Boolean).join(" ")),
         };
         entries.push(entry);
+        if (child.commands.length) visit(child, path + " ");
         // spec uses an operation argument rather than Commander subcommands.
         if (path === "spec") {
           for (const op of SPEC_OPERATIONS) {
@@ -171,4 +172,91 @@ export function createCommandCompleter(
     );
     return [matches.length > 0 ? matches : targetCandidates, line];
   };
+}
+
+// Machine discovery is independent of the permissions in agent-command-action.
+const resultFields: Record<string, string[]> = {
+  commands: ["schema_version", "cli_version", "commands"],
+  "commands describe": ["schema_version", "cli_version", "command"],
+  init: ["ok", "path", "id", "name", "engine", "base_model"],
+  validate: ["ok", "scope", "spec", "input_path"],
+  "spec show": ["path", "sha256", "validation"],
+  "spec validate": ["path", "sha256", "scope", "valid", "errors", "warnings"],
+  "pipeline init": ["created", "path", "pipeline"],
+  "pipeline migrate": ["migrated", "path"],
+  "pipeline validate": ["valid", "scope", "errors"],
+  "pipeline logs": ["log"],
+  "pipeline status": ["audit", "log_tail"],
+  "spec history": ["path", "sha256", "revisions"],
+  "spec": ["path", "sha256", "validation"],
+  "spec view": ["path", "sha256", "validation"],
+  "models verify": ["ok", "model"],
+  "assets verify": ["ok", "assets"],
+  "assets path": ["data"],
+  "agent configure": ["execution", "provider", "model", "thinking"],
+  "agent status": ["execution", "provider", "model", "thinking", "authenticated"],
+  "pipeline plan": ["version", "steps"],
+  "runs report": ["baseline", "candidate"],
+  "runs audit": ["verdict"],
+  "agent models": ["data"],
+  status: ["context"],
+};
+
+function valueType(label?: string) {
+  if (!label) return "boolean";
+  if (["number", "fraction", "count", "port", "ratio", "probability", "n"].includes(label)) return "number";
+  return "string";
+}
+
+function commandContract(entry: CatalogCommand) {
+  const { path } = entry;
+  const [root, operation] = path.split(" ") as [string, string?];
+  const local = COMMAND_DEFINITIONS[root] ?? COMMAND_GROUPS[root]?.subcommands[operation ?? ""];
+  const parent = tree.commands.find(c => c.name() === root)!;
+  const command = parent.commands.find(c => c.name() === operation) ?? parent;
+  const flags = local ? local.options.map(({ name, value, description, required }) => ({
+    name, type: valueType(value), value, description,
+    required: required ?? false,
+  })) : command.options.filter(option => !option.hidden).map(option => {
+    const value = option.flags.match(/[<[]([^>\]]+)/)?.[1];
+    const type = valueType(value);
+    const fallback = option.defaultValue;
+    return { name: option.long ?? option.short, short: option.short, type,
+      value, required: option.mandatory, description: option.description,
+      default: type === "number" && fallback !== undefined ? Number(fallback) : fallback };
+  });
+  const positionals = local
+    ? Array.from({ length: local.maxPositionals ?? 0 }, (_, i) => ({
+      name: local.usage.split(" ").slice(path.split(" ").length + 1)[i]?.replace(/^[<[]|[>\]]$/g, ""),
+      type: "string", required: i < (local.minPositionals ?? 0),
+    }))
+    : command.registeredArguments.slice(root === "spec" && operation ? 1 : 0).map(arg => ({
+      name: arg.name(), type: "string", required: arg.required, variadic: arg.variadic, default: arg.defaultValue,
+    }));
+  const serving = path === "serve" || path === "models serve";
+  const validation = path === "spec validate" || path === "pipeline validate";
+  const array = ["runs list", "runs events", "models list", "assets list", "pipeline list"].includes(path);
+  return {
+    ...entry, flags, positionals,
+    streams: serving || path === "shell",
+    result: {
+      type: path === "shell" ? "interactive" : serving ? "stream_or_launch_plan" : array ? "array" : "object",
+      fields: resultFields[path],
+      ...(path === "pipeline run" ? { variants: {
+        dry_run: ["dry_run", "version", "steps"], adapter: ["request", "report", "artifactDir"],
+        foundation: ["report_path", "spec"], decision: ["report_path", "spec"],
+      } } : {}),
+    },
+    errors: { codes: local ? ["LOCAL_CLI_ERROR", "CLI_ERROR"] : ["CLI_ERROR"],
+      ...(validation ? { invalid: { valid: false, errors: "string[]" } } : {}) },
+  };
+}
+
+export function describeCommands(version: string, path?: string) {
+  const metadata = { schema_version: 1, cli_version: version, global_options: GLOBAL_OPTIONS,
+    exit_codes: { "0": "success", "1": "failure", "128+signal": "interrupted child" } };
+  if (path === undefined) return { ...metadata, commands: COMMAND_CATALOG.map(commandContract) };
+  const entry = COMMAND_CATALOG.find(item => item.path === path || item.aliases?.includes(path));
+  if (!entry) throw new Error(`Unknown command path "${path}". Run tt commands --json to list exact paths.`);
+  return { ...metadata, command: commandContract(entry) };
 }

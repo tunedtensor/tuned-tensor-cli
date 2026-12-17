@@ -1,4 +1,5 @@
-import { COMMAND_DEFINITIONS, COMMAND_GROUPS, type CliCommandDefinition, type CliCommandGroup } from "./cli-definitions.js";
+import { validateProject } from "./validate-project.js";
+import { parseCommandArguments, readOption, COMMAND_DEFINITIONS, COMMAND_GROUPS, type CliCommandDefinition, type CliCommandGroup } from "./cli-definitions.js";
 import { prepareDataset } from "./dataset-preparation.js";
 import { bundleManifest } from "./model-bundle.js";
 import { quantizeModel, verifyQuantizedModel } from "./quantize.js";
@@ -49,17 +50,15 @@ import {
   verifyAsset,
   writeSpecLockEntry,
 } from "./assets.js";
-import { DatasetNotDownloadedError, ensureDatasetCached, huggingFaceDataset, prefetchHuggingFaceDataset } from "./dataset-prefetch.js";
+import { ensureDatasetCached, prefetchHuggingFaceDataset } from "./dataset-prefetch.js";
 import { createLocalStore, type LocalModelRecord, type LocalStore } from "./store.js";
 import {
   DEFAULT_LOCAL_SPEC_PATH,
-  assertFoundationSpecReady,
   assertLocalRunInputReady,
   initLocalSpecFile,
   loadLocalRunInput,
   specHash,
   type LocalRunInput,
-  validateBehaviorSpec,
 } from "./local-project.js";
 import type { LocalRunReporter } from "./run-reporter.js";
 import { activateModel, getActiveModel, rollbackActiveModel } from "./active-model.js";
@@ -107,13 +106,6 @@ export function getLocalRunnerInfo(): LocalRunnerInfo {
     description: "Local CUDA LoRA fine-tuning with held-out base-versus-tuned evaluation.",
     version: TT_LOCAL_VERSION,
   };
-}
-
-function readOption(argv: string[], name: string): string | undefined {
-  const index = argv.indexOf(name);
-  if (index !== -1) return argv[index + 1];
-  const inline = argv.find((value) => value.startsWith(`${name}=`));
-  return inline?.slice(name.length + 1);
 }
 
 function hasFlag(argv: string[], name: string): boolean {
@@ -180,53 +172,6 @@ function printGroupHelp(command: string, group: CliCommandGroup): void {
     console.log(`  ${name.padEnd(16)} ${definition.description}`);
   }
   console.log("\nRun `tt " + command + " <command> --help` for command-specific help.");
-}
-
-function parseCommandArguments(tokens: string[], definition: CliCommandDefinition): string[] {
-  const options = new Map(definition.options.map((option) => [option.name, option]));
-  const seen = new Set<string>();
-  const positionals: string[] = [];
-  let optionsEnded = false;
-
-  for (let index = 0; index < tokens.length; index += 1) {
-    const token = tokens[index]!;
-    if (!optionsEnded && token === "--") {
-      optionsEnded = true;
-      continue;
-    }
-    if (!optionsEnded && token.startsWith("-")) {
-      const equalsIndex = token.indexOf("=");
-      const name = equalsIndex === -1 ? token : token.slice(0, equalsIndex);
-      const inlineValue = equalsIndex === -1 ? undefined : token.slice(equalsIndex + 1);
-      const option = options.get(name);
-      if (!option) throw new Error(`Unknown option: ${name}`);
-      if (seen.has(name)) throw new Error(`Option ${name} may only be specified once.`);
-      seen.add(name);
-      if (option.value) {
-        if (inlineValue !== undefined) {
-          if (!inlineValue) throw new Error(`Option ${name} requires a value.`);
-          continue;
-        }
-        const value = tokens[index + 1];
-        if (value === undefined || value.startsWith("-")) {
-          throw new Error(`Option ${name} requires a value.`);
-        }
-        index += 1;
-      } else if (inlineValue !== undefined) {
-        throw new Error(`Option ${name} does not accept a value.`);
-      }
-      continue;
-    }
-    positionals.push(token);
-  }
-
-  if (positionals.length < (definition.minPositionals ?? 0)) {
-    throw new Error(definition.missingPositionalsMessage ?? `Missing required argument. Usage: ${definition.usage}`);
-  }
-  if (definition.maxPositionals !== undefined && positionals.length > definition.maxPositionals) {
-    throw new Error(`Too many arguments. Usage: ${definition.usage}`);
-  }
-  return positionals;
 }
 
 function parseCli(argv: string[]): ParsedCli {
@@ -870,77 +815,7 @@ async function main(argv: string[]): Promise<void> {
 
   if (command === "validate") {
     const inputPath = resolve(cli.positionals[0] ?? DEFAULT_LOCAL_SPEC_PATH);
-    const loaded = await loadLocalRunInput(inputPath);
-    if (loaded.kind === "foundation-spec") {
-      assertFoundationSpecReady(loaded.spec);
-      printJson({
-        ok: true,
-        input_path: loaded.path,
-        engine: "foundation",
-        pipeline: "tt pipeline run --spec",
-      });
-      return;
-    }
-    if (loaded.kind === "decision-spec") {
-      const validation = validateBehaviorSpec(loaded);
-      if (!validation.valid) throw new Error(`Invalid decision spec:\n${validation.errors.join("\n")}`);
-      printJson({
-        ok: true,
-        input_path: loaded.path,
-        engine: "decision",
-        base_model: loaded.spec.base_model,
-        warnings: validation.warnings,
-        pipeline: "tt pipeline run --spec",
-      });
-      return;
-    }
-    if (loaded.kind !== "spec") {
-      throw new Error(`TT expects a tunedtensor.json behavior spec, not a full run request: ${loaded.path}`);
-    }
-    const input = loaded;
-    assertLocalRunInputReady(input.request);
-    const configSelection = await configSelectionFromArgv(argv, inputPath);
-    const remoteDataset = huggingFaceDataset(input.request);
-    let validated: Awaited<ReturnType<typeof validateLocalFineTuneInput>>;
-    try {
-      validated = await validateLocalFineTuneInput({
-        request: input.request,
-        config: configSelection.config,
-      });
-    } catch (error) {
-      if (!(error instanceof DatasetNotDownloadedError) || !remoteDataset) throw error;
-      // The spec is valid; its dataset contents can only be checked once cached.
-      const config = localRunnerConfigSchema.parse(configSelection.config);
-      printJson({
-        ok: true,
-        input_path: input.path,
-        config_path: configSelection.path ?? null,
-        behavior_spec_id: input.request.behavior_spec_id,
-        base_model: input.request.spec_snapshot.base_model,
-        dataset_format: remoteDataset.format,
-        dataset_status: "not_downloaded",
-        dataset_huggingface: remoteDataset.huggingface,
-        next_step: `tt datasets prefetch ${relative(cwd(), input.path) || input.path}`,
-        artifact_root: config.artifactRoot,
-        store_root: config.storeRoot,
-        dry_run: config.dryRun,
-      });
-      return;
-    }
-    const request = validated.request;
-    const config = validated.config;
-    printJson({
-      ok: true,
-      input_path: input.path,
-      config_path: configSelection.path ?? null,
-      behavior_spec_id: request.behavior_spec_id,
-      base_model: request.spec_snapshot.base_model,
-      dataset_format: request.dataset_prebuilt?.format ?? null,
-      ...(request.dataset_source ? { dataset_status: "cached", dataset_source: request.dataset_source } : {}),
-      artifact_root: config.artifactRoot,
-      store_root: config.storeRoot,
-      dry_run: config.dryRun,
-    });
+    printJson(await validateProject(inputPath, readOption(argv, "--config"), cwd(), message => console.error(message)));
     return;
   }
 
