@@ -2,6 +2,28 @@
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-17
+
+### Added
+
+- Search by provider, model ID or name with `/model`. If a model needs
+  credentials, Pi prompts you to connect and TT finishes the selection.
+  Use `/login openai` for ChatGPT sign-in or a hidden API key prompt.
+- The picker refreshes configured providers in the background. OpenRouter
+  can validate model IDs newer than the bundled catalog.
+
+### Changed
+
+- The shell uses the TT logo and terminal colors. Use `/help` for common
+  actions, `/help all` for the full list and `/status` for project and run details.
+- After ten seconds without pipeline output, interactive terminals show a
+  squeezing tensor and a “Cooking…” timer. The next progress update clears it.
+
+### Fixed
+
+- If a model no longer supports the saved thinking level, Pi adjusts it
+  automatically. An explicit `--thinking` choice is still checked strictly.
+
 ## [0.32.0] - 2026-12-17
 
 ### Added
