@@ -70,7 +70,7 @@ describe("installed TT command discovery", () => {
       options: expect.arrayContaining([expect.stringContaining("--reason <text> (required)")]),
     });
     expect(find("models predict")).toMatchObject({
-      usage: "tt models predict <decision-run> --input <data.jsonl> [options]", related_tools: [],
+      usage: "tt models predict <decision-run-or-bundle> --input <data.jsonl> [options]", related_tools: [],
     });
     expect(find("runs show")).not.toHaveProperty("usage");
     expect(find("runs show")).toMatchObject({ matches: expect.arrayContaining([

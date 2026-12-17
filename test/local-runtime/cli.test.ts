@@ -647,3 +647,29 @@ test("Spark initialization creates just the core spec and no runner sidecar", as
     assert.equal(existsSync(join(root, "tunedtensor.pipeline.json")), false);
   });
 });
+
+test("models verify checks portable bundles without a store and distinguishes incomplete legacy checksums", async () => {
+  await withTemporaryProject(async root => {
+    const dir = join(root, "portable");
+    await mkdir(dir);
+    const digest = (data: string) => createHash("sha256").update(data).digest("hex");
+    const manifest = { kind: "foundation", format: "onnx-int8", file: "model.onnx", model_bytes: 3, sha256: digest("abc") };
+    const path = join(dir, "quantization.json");
+    await writeFile(join(dir, "model.onnx"), "abc");
+    for (const name of ["config.json", "tokenizer.json"]) await writeFile(join(dir, name), "{}");
+    await writeFile(path, JSON.stringify(manifest));
+    const legacy = runCli(["models", "verify", dir], root);
+    assert.equal(legacy.status, 2, legacy.stderr);
+    assert.deepEqual(JSON.parse(legacy.stdout).unverified_files, ["config.json", "tokenizer.json"]);
+    await writeFile(path, JSON.stringify({ ...manifest, schema_version: 1, backend: "onnx",
+      support_sha256: { "config.json": digest("{}"), "tokenizer.json": digest("{}") } }));
+    const current = runCli(["models", "verify", path], root);
+    assert.equal(current.status, 0, current.stderr);
+    assert.equal(JSON.parse(current.stdout).integrity, "verified");
+    await writeFile(join(dir, "config.json"), "[]");
+    const corrupt = runCli(["models", "verify", dir], root);
+    assert.equal(corrupt.status, 1);
+    assert.match(corrupt.stderr, /config.json contents do not match/);
+    assertNoWorkCreated(root);
+  });
+});

@@ -109,6 +109,7 @@ After reviewing a run, ask the agent to quantize it or run
 `tt models quantize <directory> --output compact`. For a decision run, add
 `--check-holdout` to compare the exported INT8 model with the original,
 then use `tt models predict compact --input messages.jsonl --fields text`.
+Use `tt models verify compact` to check the exported files after copying them.
 LoRA and full text model exports use llama.cpp. See [quantization and
 deployment](docs/local-runtime/quantization.md) for setup and application examples.
 

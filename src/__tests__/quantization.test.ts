@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as processes from "../local-runtime/process-runner.js";
 import { createQuantizer, type QuantizationPlan } from "../local-runtime/quantization.js";
+import { verifyBundle } from "../local-runtime/model-bundle.js";
 import { quantizationBackends, quantizeModel } from "../local-runtime/quantize.js";
 import { linearQuantizer } from "./fixtures/linear-quantizer.js";
 
@@ -36,7 +37,7 @@ async function linearModel() {
 const fixtures = [
   { id: "onnx", kind: "foundation", format: "onnx-int8", file: "model.onnx" },
   { id: "gguf", kind: "gguf", format: "q4_k_m", file: "model.gguf" },
-  { id: "linear", kind: "linear", format: "linear-int8", file: "linear.bin" },
+  { id: "linear", kind: "decision", format: "linear-int8", file: "linear.bin" },
 ];
 
 describe("quantization backend contract", () => {
@@ -61,6 +62,8 @@ describe("quantization backend contract", () => {
       expect(await readdir(root)).not.toContain("output");
       const bundle = commandArgs.at(id === "onnx" ? -1 : -3)!;
       if (id === "onnx") {
+        await writeFile(join(bundle, "config.json"), JSON.stringify(foundation));
+        await writeFile(join(bundle, "tokenizer.json"), "{}");
         expect(commandArgs.slice(-3)).toEqual([source, tokenizer, bundle]);
       } else {
         expect(commandArgs.slice(-4)).toEqual([source, bundle, "--format", format]);
@@ -76,11 +79,18 @@ describe("quantization backend contract", () => {
       expect(bytes.readFloatLE()).toBe(1);
       expect([...bytes.subarray(4)]).toEqual([129, 255, 0, 100]);
     }
-    const manifest = { kind, file, format, source_bytes: 16, model_bytes: 8, reduction_percent: 50,
+    const sidecars = id === "onnx" ? ["config.json", "tokenizer.json"] : [];
+    const hashes = await Promise.all(sidecars.map(async name =>
+      [name, createHash("sha256").update(await readFile(join(output, name))).digest("hex")]));
+    const manifest = { schema_version: 1, backend: id, kind, file, format,
+      ...(hashes.length ? { support_sha256: Object.fromEntries(hashes) } : {}), source_bytes: 16, model_bytes: 8, reduction_percent: 50,
       sha256: createHash("sha256").update(bytes).digest("hex") };
     expect(report).toEqual({ output, ...manifest });
     expect(JSON.parse(await readFile(join(output, "quantization.json"), "utf8"))).toEqual(manifest);
-    expect((await readdir(output)).sort()).toEqual([file, "quantization.json"]);
+    expect((await readdir(output)).sort()).toEqual([file, "quantization.json", ...sidecars].sort());
+    await expect(verifyBundle(output, backends.flatMap(b => b.layouts))).resolves.toMatchObject({
+      ok: true, integrity: "verified", backend: id, kind, format,
+    });
     expect((await readdir(root)).sort()).toEqual(["input", "output"]);
     await expect(extended(source, { output, ...options })).rejects.toThrow(/overwrite/);
     await expect(extended(source, { ...options, output: join(source, "new") })).rejects.toThrow(/outside/);
@@ -92,7 +102,7 @@ describe("quantization backend contract", () => {
     await writeFile(join(source, "config.json"), JSON.stringify(foundation));
     await expect(quantizeModel(source, { output, format: "linear-int8" })).rejects.toThrow(/onnx-int8/);
     await expect(extended(source, { output })).rejects.toThrow(/--tokenizer/);
-    await expect(extended(source, { output, format: "linear-int8" })).resolves.toMatchObject({ kind: "linear" });
+    await expect(extended(source, { output, format: "linear-int8" })).resolves.toMatchObject({ kind: "decision" });
   });
 
   it("never tries the default worker when an explicit backend fails validation", async () => {
@@ -108,7 +118,7 @@ describe("quantization backend contract", () => {
     const other = { ...linearQuantizer, id: "other" };
     expect(() => createQuantizer([...backends, linearQuantizer])).toThrow(/unique/);
     expect(() => createQuantizer([{ ...other, defaultFormat: "missing" }])).toThrow(/formats/);
-    expect(() => createQuantizer([{ ...other, formats: [] }])).toThrow(/formats/);
+    expect(() => createQuantizer([{ ...other, layouts: [] }])).toThrow(/formats/);
     await linearModel();
     await expect(extended(source, { output })).rejects.toThrow(/--format/);
     await expect(createQuantizer([...backends, other])(source, { output, format: "linear-int8" })).rejects.toThrow(/Ambiguous/);
@@ -140,8 +150,8 @@ describe("quantization backend contract", () => {
 
 function custom(exportAndVerify: QuantizationPlan["exportAndVerify"], file = "model.bin") {
   return createQuantizer([{
-    id: "custom", formats: ["custom"], defaultFormat: "custom", matches: () => true,
-    async prepare() { return { kind: "custom", file, exportAndVerify }; },
+    id: "custom", layouts: [{ kind: "custom", formats: ["custom"], file }], defaultFormat: "custom", matches: () => true,
+    async prepare() { return { kind: "custom", exportAndVerify }; },
   }]);
 }
 

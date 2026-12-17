@@ -126,8 +126,10 @@ files cannot load code or name commands. To add an implementation for
 `tt models predict`, follow the [keyword example](../src/__tests__/fixtures/keyword-backend.ts)
 and the [shared contract](../src/local-runtime/decision-prediction.ts).
 
-1. Give the backend a unique ID. Use `matches` to recognize its files by
-   name and `open` to validate the artifact and return its question and predictor.
+1. Give the backend a unique ID. Use `matches` for native artifacts or
+   declare a `bundle` layout for exported artifacts. TT checks the manifest,
+   model and support files before calling `open`. Use `open` to validate
+   model-specific content and return the question and predictor.
    Reject missing, corrupt or incompatible model files before reading user inputs.
 2. Implement `predict` for batches of opaque IDs and text. Return one row per
    ID with a label, complete probability distribution, confidence and latency
@@ -153,12 +155,15 @@ npx vitest run src/__tests__/decision-prediction.test.ts
 [linear INT8 example](../src/__tests__/fixtures/linear-quantizer.ts) and
 [shared contract](../src/local-runtime/quantization.ts).
 
-1. Implement `QuantizationBackend` with a unique ID, lowercase formats and a
-   `matches` predicate over the directory listing and optional `config.json`.
+1. Implement `QuantizationBackend` with a unique ID and a `matches` predicate
+   over the directory listing and optional `config.json`. In `layouts`, register
+   each [bundle layout](../src/local-runtime/model-bundle.ts) with its kind,
+   lowercase formats, model filename and required support files. Share the
+   same layout object across compatible implementations.
    Omit `defaultFormat` to offer a new format alongside an existing default.
    TT requires exactly one match for the requested format or default.
 2. In `prepare`, validate the input and options before staging. Return the
-   manifest kind, a model filename and an `exportAndVerify` function. Write
+   manifest kind and an `exportAndVerify` function. Write
    only the standalone files into the supplied bundle. Reload the result,
    run an inference probe and return the original weight byte count. Throw
    on failure. TT handles cleanup, size checks, hashing and publication.
@@ -166,14 +171,17 @@ npx vitest run src/__tests__/decision-prediction.test.ts
    [quantize.ts](../src/local-runtime/quantize.ts). Add a fixture to the
    [contract tests](../src/__tests__/quantization.test.ts) and exercise
    the packaged CLI with real weights. Review help text and agent permissions
-   separately when shipping a new format.
+   separately when shipping a new format. The agent needs explicit permission
+   for the backend and format pair, even for an implicit default.
 
 The contract tests register a third implementation in an isolated registry.
 It quantizes float32 weights to signed bytes, reloads the file and checks a
-linear prediction. The production CLI excludes this fixture.
+linear prediction. The [round-trip test](../src/__tests__/model-bundle.test.ts)
+registers a reader with its own ID for the same layout, verifies the bundle
+and predicts from it. The production CLI excludes both fixtures.
 
 ```sh
-npx vitest run src/__tests__/quantization.test.ts src/__tests__/decision-inference.test.ts
+npx vitest run src/__tests__/quantization.test.ts src/__tests__/model-bundle.test.ts src/__tests__/decision-inference.test.ts
 ```
 
 ## Real agent evaluation

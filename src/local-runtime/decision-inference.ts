@@ -1,9 +1,10 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { z } from "zod";
 import { isDeepStrictEqual } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sha256File, sha256Path } from "./audit.js";
+import { decisionOnnx } from "./model-bundle.js";
+import { sha256Path } from "./audit.js";
 import { decisionLabels, decisionQuestionSchema, localDecisionSpecFileSchema } from "./contracts.js";
 import {
   canonicalLabel, decisionQuestion, defaultDecisionSpawn, readPredictionRows, splitDecisionExamples,
@@ -145,29 +146,7 @@ export async function profileDecision(run: string, batchSize: number) {
   };
 }
 
-// Hash fixed paths only. The manifest must never direct reads outside the bundle.
-export async function decisionSupportHashes(dir: string) {
-  const files = ["question.json", "rl_agent_config.json", "tokenizer/tokenizer.json", "tokenizer/tokenizer_config.json"];
-  return Object.fromEntries(await Promise.all(files.map(async name => [name, await sha256File(join(dir, name))])));
-}
-
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const decisionManifest = z.object({
-  kind: z.literal("decision"), format: z.literal("onnx-int8"), file: z.literal("model.onnx"),
-  model_bytes: z.number().int().positive(), sha256: digest,
-  support_sha256: z.record(z.string(), digest).optional(),
-});
-
 async function loadBundle(dir: string) {
-  const manifest = decisionManifest.safeParse(JSON.parse(await readFile(join(dir, "quantization.json"), "utf8")));
-  if (!manifest.success) throw new Error("Expected a quantized TT decision bundle.");
-  const { file, model_bytes, sha256, support_sha256 } = manifest.data;
-  const model = join(dir, file);
-  const hashes = await decisionSupportHashes(dir);
-  if ((support_sha256 && !isDeepStrictEqual(hashes, support_sha256)) ||
-      (await stat(model)).size !== model_bytes || await sha256File(model) !== sha256) {
-    throw new Error("Decision bundle contents do not match quantization.json. Restore the complete bundle.");
-  }
   const { instructions, ...fields } = JSON.parse(await readFile(join(dir, "question.json"), "utf8"));
   return { ...decisionQuestionSchema.parse(fields), instructions: z.string().parse(instructions) };
 }
@@ -184,7 +163,7 @@ const laya: DecisionBackend = {
 
 const onnx: DecisionBackend = {
   id: "onnx-int8",
-  matches: files => files.has("quantization.json") || files.has("model.onnx"),
+  bundle: decisionOnnx,
   async open(bundle) {
     const question = await loadBundle(bundle);
     return { question, predict: request => predictOnnx(bundle, question, request) };

@@ -5,7 +5,9 @@ machine running TT. This works with local outputs returned from AWS too.
 TT leaves the run, active model and serving configuration alone. You can
 also ask the agent “Quantize the decision run in trial into compact, check
 the holdout and tell me how many answers changed.” Review the command and
-approve once.
+approve once. The agent shows the selected exporter and format, including
+defaults, and checks that selection again before execution. If the selection
+changes, request a fresh proposal.
 
 | Input directory | Export | Use it with |
 | --- | --- | --- |
@@ -25,10 +27,34 @@ under an existing parent outside your inputs. Export requires enough RAM for
 the full model and working copies. Allow disk space for a floating-point
 intermediate, the final model and, for LoRA, a merged copy of the base.
 
+## Verify an exported directory
+
+Keep the output directory intact. Save logs and predictions outside it.
+
+```sh
+tt models verify compact --json
+```
+
+TT checks the model size and SHA-256, plus every required support file,
+against `quantization.json`. This works offline for decision ONNX, foundation
+ONNX and text GGUF. Verification needs no Python, GPU or original training
+run. The manifest records the exporter in `backend`. The model's `kind`
+and `format` select its reader. Checksums only establish that the files
+match the manifest. Use a trusted source and assess model quality separately.
+
+- A complete match returns `ok: true` and `integrity: "verified"`.
+- Earlier unversioned exports remain verifiable if they have all required
+  checksums. Missing support checksums give `integrity: "partial"`, list
+  `unverified_files` and return exit code 2. Re-export from the trusted
+  checkpoint to get full coverage. Prediction requires full verification.
+- Changed or missing files, unexpected files, symlinks and unknown manifest
+  versions fail verification. Restore a complete copy before trying again.
+
 ## Decision run
 
 ```sh
 tt models quantize .tuned-tensor/decision-runs/<run-id> --output compact --check-holdout
+tt models verify compact
 tt models predict compact --input messages.jsonl --fields text --min-confidence 0.8
 ```
 

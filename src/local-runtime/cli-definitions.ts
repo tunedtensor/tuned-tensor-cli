@@ -160,7 +160,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
         ], minPositionals: 1, maxPositionals: 1,
       },
       predict: {
-        usage: "tt models predict <decision-run> --input <data.jsonl> [options]",
+        usage: "tt models predict <decision-run-or-bundle> --input <data.jsonl> [options]",
         description: "Predict typed decisions from a decision run or its quantized ONNX directory. Redaction is opt-in.",
         options: [
           { name: "--input", value: "path", description: "Local JSONL file (required)" },
@@ -173,7 +173,7 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
       get: { usage: "tt models get <model-id> [--config path]", description: "Get a local model.", options: [CONFIG_OPTION], minPositionals: 1, maxPositionals: 1, missingPositionalsMessage: "models get requires <model-id>" },
       verify: {
         usage: "tt models verify <model-id-or-artifact-path> [--config path]",
-        description: "Verify a stored model or manifested artifact path.",
+        description: "Verify a stored model, training artifact or exported bundle directory.",
         options: [CONFIG_OPTION],
         minPositionals: 1,
         maxPositionals: 1,
