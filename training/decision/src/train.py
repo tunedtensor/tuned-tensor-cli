@@ -21,6 +21,7 @@ import torch.nn.functional as F
 from laya.common import QTYPES, build_sequence, collate_items
 from safetensors.torch import save_file
 
+from common import MemoryGuard
 from common import (
     ensure_private_directory,
     label_index,
@@ -87,6 +88,7 @@ def main() -> None:
     random.seed(seed)
     torch.manual_seed(seed)
     device = pick_device(config.get("device"))
+    guard = MemoryGuard(torch, device)
     question = config["question"]
     labels = option_labels(question)
     rows = read_jsonl(config["train_path"])
@@ -103,6 +105,7 @@ def main() -> None:
     optimizer = torch.optim.AdamW(trainable, lr=float(config.get("learning_rate", 2e-5)), weight_decay=0.01)
     epochs = int(config.get("epochs", 3))
     batch_size = int(config.get("batch_size", 8))
+    physical = guard.model_batch(model, batch_size, agent.cfg.get("max_len", 512), training=True, last_token=True)
     shuffle_options = bool(config.get("shuffle_options", True))
     steps_per_epoch = (len(rows) + batch_size - 1) // batch_size
     total_steps = epochs * steps_per_epoch
@@ -129,24 +132,28 @@ def main() -> None:
                 if shuffle_options:
                     random.shuffle(order)
                 items.append([encode_example(agent.tok, agent.cfg, q, str(rows[index]["input"]), targets[index], order)])
-            batch = collate_items(items, pad_id)
-            with autocast(device):
-                logits, _ = model(
-                    batch["input_ids"].to(device),
-                    batch["attention_mask"].to(device),
-                    batch["marker_pos"].to(device),
-                    batch["marker_mask"].to(device),
-                    batch["qtype"].to(device),
-                )
-            loss = F.cross_entropy(logits.float(), batch["label"].to(device))
             optimizer.zero_grad(set_to_none=True)
-            loss.backward()
+            batch_loss = 0.0
+            for offset in range(0, len(items), physical):
+                guard.check()
+                batch = collate_items(items[offset:offset + physical], pad_id)
+                with autocast(device):
+                    logits, _ = model(
+                        batch["input_ids"].to(device),
+                        batch["attention_mask"].to(device),
+                        batch["marker_pos"].to(device),
+                        batch["marker_mask"].to(device),
+                        batch["qtype"].to(device),
+                    )
+                loss = F.cross_entropy(logits.float(), batch["label"].to(device), reduction="sum") / len(items)
+                loss.backward()
+                batch_loss += float(loss.item())
             torch.nn.utils.clip_grad_norm_(trainable, 1.0)
             optimizer.step()
             scheduler.step()
             step += 1
-            epoch_loss += float(loss.item()) * len(items)
-            print(json.dumps({"event": "step", "epoch": epoch + 1, "step": step, "total_steps": total_steps, "loss": round(float(loss.item()), 6)}), flush=True)
+            epoch_loss += batch_loss * len(items)
+            print(json.dumps({"event": "step", "epoch": epoch + 1, "step": step, "total_steps": total_steps, "loss": round(batch_loss, 6)}), flush=True)
         history.append({"epoch": epoch + 1, "loss": round(epoch_loss / len(rows), 6)})
 
     model.eval()
@@ -163,6 +170,7 @@ def main() -> None:
         "seed": seed,
     }
     output = Path(config["output_dir"])
+    guard.check(sum(p.nbytes for p in model.parameters()) if device.type != "cpu" else 0)
     save_checkpoint(model, checkpoint, output, agent.cfg, provenance)
     write_json(config["metrics_path"], {
         "ok": True,

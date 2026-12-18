@@ -58,7 +58,7 @@ if mode in ("batch-interrupt", "batch-success", "batch-wrong-model"):
     evaluate.import_runtime_dependencies = lambda: None
     evaluate.torch = SimpleNamespace(inference_mode=contextlib.nullcontext,
         cuda=SimpleNamespace(OutOfMemoryError=fixtures.OutOfMemoryError, empty_cache=lambda: None))
-    evaluate.load_text_model = lambda *args: (model, fixtures.FakeTokenizer(), "cpu")
+    evaluate.load_text_model = lambda *args: (model, fixtures.FakeTokenizer(), "cpu", fixtures.FakeGuard())
     checkpoint = sys.argv[sys.argv.index("--checkpoint") + 1]
     sys.argv = ["evaluate.py", "--input", input_path, "--output", output_path, "--checkpoint", checkpoint]
     try:

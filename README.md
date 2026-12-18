@@ -64,6 +64,9 @@ Training also needs [`uv`](https://docs.astral.sh/uv/). LLM training needs an
 NVIDIA GPU, either on this machine or [in your AWS account](docs/local-runtime/aws-gpu.md).
 See [install options](docs/install.md) and the [Windows guide](docs/windows.md).
 
+Bundled training and evaluation workers check memory before loading models.
+See [memory limits and checkpoint recovery](docs/hardware.md#training-and-evaluation-memory-limits).
+
 ## Quick start
 
 **1. Create a spec** in a new folder:

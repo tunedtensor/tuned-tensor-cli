@@ -234,8 +234,10 @@ and individual transfer/setup commands have a 30-minute timeout. Increasing
 The pipeline needs the laptop to stay running; it is not a detached scheduler.
 Foundation pretraining can resume from returned checkpoints using its existing
 `--resume` command. Use the same laptop run directory and unchanged spec/data
-so checkpoint identities still match. Adapter training keeps its existing
-restart behavior.
+so checkpoint identities still match. Supervised adapter training also accepts
+`--resume <run-directory>` with the original request. The GPU worker applies
+[memory limits](../hardware.md#training-and-evaluation-memory-limits) on the
+instance. Its recovery files return alongside the outputs when SSH is available.
 
 Adapter evaluation runs in configurable batches (`evaluation.inference.batchSize`,
 default 4), reducing the batch after a CUDA out-of-memory error. Completed

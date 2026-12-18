@@ -11,11 +11,13 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import Any
 
 from model_contract import (
+    MemoryGuard,
     CERTIFIED_BASE_MODEL,
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
     chat_template_kwargs,
+    check_weight_storage,
     cuda_model_load_device_map,
     uncertified_load_kwargs,
 )
@@ -173,6 +175,8 @@ def load_text_model(
         local_source=Path(model_source).is_dir(),
     )
     device = resolve_device(str(payload.get("device", "cuda")))
+    guard = MemoryGuard(torch, device)
+    check_weight_storage(guard, model_source, revision)
     token = os.getenv("HF_TOKEN")
     source_kwargs: dict[str, Any] = {
         "trust_remote_code": False,
@@ -213,7 +217,7 @@ def load_text_model(
     if device != "cuda" or model_kwargs["device_map"] is None:
         model = model.to(device)
     model.eval()
-    return model, tokenizer, device
+    return model, tokenizer, device, guard
 
 
 def sampling_kwargs(generation: dict[str, Any]) -> dict[str, Any]:
@@ -335,10 +339,14 @@ def evaluate_batches(payload: dict[str, Any], adapter_path: str | None,
     emit_progress("resuming" if resumed else "loading", resumed, len(examples), batch_size)
     if resumed == len(examples):
         return results
-    model, tokenizer, device = load_text_model(payload, adapter_path, model_loader)
+    model, tokenizer, device, guard = load_text_model(payload, adapter_path, model_loader)
+    # The generated suffix is known up front. Longer prompts may still trigger the OOM retry below.
+    batch_size = guard.model_batch(model, batch_size, int(generation.get("max_new_tokens", 256)),
+                                   last_token=True)
     started = time.perf_counter()
     emit_progress("generating", resumed, len(examples), batch_size)
     while len(results) < len(examples):
+        guard.check()
         batch = examples[len(results):len(results) + batch_size]
         predictions = None
         try:

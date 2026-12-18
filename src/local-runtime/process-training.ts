@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { resolveTrainer, type AdapterJob, type ResolvedTrainer } from "./training-backends.js";
 import { sha256Path } from "./audit.js";
 import { assertUsableModelArtifact, resolveTrainingModel } from "./model-registry.js";
@@ -237,7 +238,13 @@ async function runPhase(args: AdapterStage, settings: Record<string, string> = {
     baseModelPath: config.paths.baseModel, shouldCancel: args.shouldCancel,
     async runPython(entrypoint) {
       command = entrypoint.displayCommand;
-      await runAdapterProcess(args, entrypoint);
+      // Recovery lives outside trainingDir, which is rebuilt before each attempt.
+      const recovery = trainer.identity.id === "transformers-peft"
+        ? join(artifacts.runDir, "recovery", createHash("sha256")
+          .update(JSON.stringify([trainer.identity, hyperparameters, await sha256Path(trainPath)]))
+          .digest("hex"))
+        : undefined;
+      await runAdapterProcess(args, entrypoint, recovery);
     },
   });
   if (config.gpu && !command) throw new Error("AWS adapter training must use the GPU executor.");
@@ -273,7 +280,7 @@ async function runPhase(args: AdapterStage, settings: Record<string, string> = {
   };
 }
 
-async function runAdapterProcess(args: AdapterStage, entrypoint: Parameters<AdapterJob["runPython"]>[0]) {
+async function runAdapterProcess(args: AdapterStage, entrypoint: Parameters<AdapterJob["runPython"]>[0], recovery?: string) {
   const { request, artifacts, config } = args;
   const command = entrypoint.displayCommand;
   const inheritedEnv = minimalMachineLearningEnvironment(process.env);
@@ -281,6 +288,7 @@ async function runAdapterProcess(args: AdapterStage, entrypoint: Parameters<Adap
     withOfflineHuggingFaceCacheEnvironment({
       ...inheritedEnv,
       BACKEND: "local",
+      TT_RECOVERY_DIR: recovery && resolve(recovery),
       SM_CHANNEL_TRAINING: resolve(artifacts.trainingInputDir),
       SM_CHANNEL_BASE_MODEL: config.paths.baseModel ? resolve(config.paths.baseModel) : undefined,
       SM_MODEL_DIR: resolve(artifacts.trainingModelDir),
@@ -318,6 +326,7 @@ async function runAdapterProcess(args: AdapterStage, entrypoint: Parameters<Adap
       { path: remoteBaseModel!, direction: "input", directory: true },
       { path: artifacts.trainingModelDir, direction: "output", directory: true },
       { path: artifacts.trainingOutputDir, direction: "output", directory: true },
+      ...(recovery ? [{ path: recovery, direction: "both" as const, directory: true }] : []),
     ],
   }) : runLoggedProcess;
   const { exitCode } = await execute({

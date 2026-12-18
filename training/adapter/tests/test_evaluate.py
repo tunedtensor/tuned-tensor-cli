@@ -14,6 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import evaluate
 
 
+class FakeGuard:
+    def check(self):
+        pass
+
+    def model_batch(self, model, requested, *args, **kwargs):
+        return requested
+
+
 class FakeTensor:
     def __init__(self, rows):
         self.rows = rows
@@ -94,7 +102,7 @@ class EvaluationTests(unittest.TestCase):
         self.addCleanup(progress_patch.stop)
 
     def run_batches(self, model, payload=None, adapter=None, device="cpu"):
-        with patch.object(evaluate, "load_text_model", return_value=(model, FakeTokenizer(), device)):
+        with patch.object(evaluate, "load_text_model", return_value=(model, FakeTokenizer(), device, FakeGuard())):
             return evaluate.evaluate_batches(payload or self.payload, adapter, self.checkpoint, "causal_lm")
 
     def test_variable_length_prompts_are_batched_without_prompt_leakage(self):

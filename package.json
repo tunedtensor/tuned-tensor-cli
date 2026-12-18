@@ -31,6 +31,7 @@
   "files": [
     "dist",
     "training/onnx_export.py",
+    "training/memory_guard.py",
     "training/adapter/pyproject.toml",
     "training/adapter/uv.lock",
     "training/adapter/src/*.py",

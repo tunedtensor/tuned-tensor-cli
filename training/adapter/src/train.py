@@ -5,7 +5,6 @@ import os
 import tarfile
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 
 import torch
@@ -17,16 +16,19 @@ from transformers import (
     AutoModelForImageTextToText,
     AutoTokenizer,
     Trainer,
+    TrainerCallback,
     TrainingArguments,
     set_seed,
 )
 
 from model_contract import (
+    MemoryGuard,
     CERTIFIED_BASE_MODEL,
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
     chat_template_kwargs,
+    check_weight_storage,
     cuda_model_load_device_map,
     parse_lora_target_modules,
     uncertified_load_kwargs,
@@ -256,7 +258,38 @@ def create_model_archive() -> Path:
     return archive_path
 
 
-def run_training(rows: list[dict[str, Any]], model_source: str) -> tuple[dict[str, Any], torch.dtype]:
+class RecoveryCallback(TrainerCallback):
+    def __init__(self, guard):
+        self.guard = guard
+
+    def on_step_begin(self, args, state, control, **kwargs):
+        self.guard.check()
+
+    def on_substep_end(self, args, state, control, **kwargs):
+        self.guard.check()
+
+    def on_step_end(self, args, state, control, **kwargs):
+        if state.global_step == 1:
+            control.should_save = True
+
+    def on_save(self, args, state, control, **kwargs):
+        # A killed worker can leave an incomplete checkpoint directory.
+        if args.should_save:
+            path = Path(args.output_dir) / f"checkpoint-{state.global_step}"
+            (path / ".complete").touch(mode=0o600)
+
+
+def latest_checkpoint(root: Path) -> str | None:
+    complete = [path for path in root.glob("checkpoint-*")
+                if path.name.removeprefix("checkpoint-").isdigit() and not path.is_symlink()
+                and all((path / file).is_file() for file in (
+                    ".complete", "adapter_model.safetensors", "trainer_state.json",
+                    "optimizer.pt", "scheduler.pt", "rng_state.pth",
+                ))]
+    return str(max(complete, key=lambda path: int(path.name.removeprefix("checkpoint-")))) if complete else None
+
+
+def run_training(rows: list[dict[str, Any]], model_source: str, guard: MemoryGuard) -> tuple[dict[str, Any], torch.dtype]:
     # Trainer seeds too late for randomly initialized LoRA weights.
     seed = hp_int("seed", 42)
     if not 0 <= seed <= 4294967295:
@@ -277,31 +310,46 @@ def run_training(rows: list[dict[str, Any]], model_source: str) -> tuple[dict[st
     )
     collator = AssistantOnlyCollator(tokenizer.pad_token_id)
 
-    with TemporaryDirectory(prefix="tt-local-sft-") as output_dir:
-        args = TrainingArguments(
-            output_dir=output_dir,
-            num_train_epochs=hp_int("n_epochs", 3),
-            learning_rate=hp_float("learning_rate", 0.00001),
-            per_device_train_batch_size=hp_int("per_device_train_batch_size", 1),
-            gradient_accumulation_steps=hp_int("gradient_accumulation_steps", 8),
-            logging_steps=1,
-            save_strategy="no",
-            report_to=[],
-            remove_unused_columns=False,
-            bf16=dtype == torch.bfloat16,
-            fp16=dtype == torch.float16,
-            optim="adamw_torch",
-            seed=seed,
-            data_seed=seed,
-            gradient_checkpointing=str(hp("gradient_checkpointing", "false")).lower() == "true",
-        )
-        trainer = Trainer(
-            model=model,
-            args=args,
-            train_dataset=dataset,
-            data_collator=collator,
-        )
-        result = trainer.train()
+    requested = hp_int("per_device_train_batch_size", 1)
+    batch = guard.model_batch(
+        model, requested, hp_int("max_seq_length", 2048), training=True, accumulate=True,
+        checkpointing=str(hp("gradient_checkpointing", "false")).lower() == "true",
+    )
+    accumulation = hp_int("gradient_accumulation_steps", 8) * (requested // batch)
+    recovery = os.environ.get("TT_RECOVERY_DIR")
+    root = Path(recovery) if recovery else OUTPUT_DIR / "recovery"
+    output_dir = root / f"{dtype}-{batch}-{accumulation}"
+    output_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    resume = latest_checkpoint(output_dir) if recovery else None
+    if resume:
+        print(f"[memory] Resuming from {resume}", flush=True)
+    args = TrainingArguments(
+        output_dir=str(output_dir),
+        num_train_epochs=hp_int("n_epochs", 3),
+        learning_rate=hp_float("learning_rate", 0.00001),
+        per_device_train_batch_size=batch,
+        gradient_accumulation_steps=accumulation,
+        logging_steps=1,
+        save_strategy="steps",
+        save_steps=50,
+        save_total_limit=2,
+        report_to=[],
+        remove_unused_columns=False,
+        bf16=dtype == torch.bfloat16,
+        fp16=dtype == torch.float16,
+        optim="adamw_torch",
+        seed=seed,
+        data_seed=seed,
+        gradient_checkpointing=str(hp("gradient_checkpointing", "false")).lower() == "true",
+    )
+    trainer = Trainer(
+        model=model,
+        args=args,
+        train_dataset=dataset,
+        data_collator=collator,
+        callbacks=[RecoveryCallback(guard)],
+    )
+    result = trainer.train(resume_from_checkpoint=resume)
 
     # Saved adapters must remain loadable after a local or remote staging directory is removed.
     for adapter_config in model.peft_config.values():
@@ -312,6 +360,8 @@ def run_training(rows: list[dict[str, Any]], model_source: str) -> tuple[dict[st
     return {
         **result.metrics,
         "seed": seed,
+        "physical_batch_size": batch,
+        "gradient_accumulation_steps": accumulation,
         "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(),
         "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(),
         "trainable_parameters": sum(p.numel() for p in model.parameters() if p.requires_grad),
@@ -322,12 +372,14 @@ def main() -> None:
     started = time.time()
     assert_certified_request()
     cuda = require_cuda()
+    guard = MemoryGuard(torch, "cuda")
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     rows = load_rows()
     model_source = resolve_model_source()
-    metrics, dtype = run_training(rows, model_source)
+    check_weight_storage(guard, model_source, hp("base_model_revision"))
+    metrics, dtype = run_training(rows, model_source, guard)
     archive_path = create_model_archive()
     output_metrics = {
         "training_rows": len(rows),

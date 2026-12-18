@@ -147,6 +147,7 @@ export async function runGpuProcess(args: ProcessArgs & {
       if (error instanceof ProcessCancelledError) throw error;
       throw new Error(`Cannot reserve GPU staging directory ${host}:${root}. Another process or unrecovered artifacts may be present. ${error instanceof Error ? error.message : error}`);
     });
+    await sync(join(runtime, "..", "memory_guard.py"), `${root}/`, true);
     for (const name of ["pyproject.toml", "uv.lock", "src"]) {
       await sync(join(runtime, name), `${root}/runtime/`, true);
     }
@@ -174,7 +175,7 @@ export async function runGpuProcess(args: ProcessArgs & {
     for (const [key, value] of Object.entries(args.env ?? {})) {
       if (value === undefined) continue;
       if (key === "BACKEND") env[key] = value;
-      if (["SM_CHANNEL_TRAINING", "SM_CHANNEL_BASE_MODEL", "SM_MODEL_DIR", "SM_OUTPUT_DIR", "TT_HYPERPARAMETERS_PATH"].includes(key)) env[key] = mapPath(value);
+      if (["SM_CHANNEL_TRAINING", "SM_CHANNEL_BASE_MODEL", "SM_MODEL_DIR", "SM_OUTPUT_DIR", "TT_RECOVERY_DIR", "TT_HYPERPARAMETERS_PATH"].includes(key)) env[key] = mapPath(value);
     }
     const commandArgs = args.commandArgs.map((value) => value.startsWith("/") ? mapPath(value) : value);
     const command = ["env", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), args.command, ...commandArgs].map(shellQuote).join(" ");

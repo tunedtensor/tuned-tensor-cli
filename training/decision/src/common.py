@@ -11,7 +11,11 @@ import json
 import os
 import tempfile
 from pathlib import Path
+import sys
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from memory_guard import MemoryGuard
 
 import torch
 
