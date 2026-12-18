@@ -44,6 +44,15 @@ export function buildTrainingHyperparameters(
       ? model.loraTargetModules.join(",")
       : model.loraTargetModules,
     gradient_checkpointing: String(model.gradientCheckpointing),
+    ...(hyper.abliteration ? {
+      abliteration_harmless_dataset: hyper.abliteration.harmless_dataset,
+      abliteration_strength: String(hyper.abliteration.strength),
+      abliteration_max_prompts: String(hyper.abliteration.max_prompts),
+      abliteration_batch_size: String(hyper.abliteration.batch_size),
+      abliteration_pool_reasoning: String(hyper.abliteration.pool_reasoning),
+      ...(hyper.abliteration.min_layer !== undefined ? { abliteration_min_layer: String(hyper.abliteration.min_layer) } : {}),
+      ...(hyper.abliteration.max_layer !== undefined ? { abliteration_max_layer: String(hyper.abliteration.max_layer) } : {}),
+    } : {}),
   };
 }
 
@@ -145,7 +154,7 @@ export function createTrainingProgressForwarder(reporter?: LocalRunReporter): (l
 }
 
 interface AdapterStage {
-  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterRl">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterRl"> | ResolvedTrainer<"adapterAbliteration">;
   request: FineTuneRunRequest;
   artifacts: RunArtifacts;
   config: LocalRunnerConfig;

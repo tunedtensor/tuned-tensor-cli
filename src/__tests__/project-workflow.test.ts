@@ -60,6 +60,26 @@ describe("single spec workflows", () => {
     expect((await resolveProjectConfig(file)).config).toEqual(result.config);
   });
 
+  it("resolves abliteration harmless_dataset, plan, and generalRegression scoring override", async () => {
+    await writeFile(file, JSON.stringify({
+      ...spec,
+      hyperparameters: { n_epochs: 1, abliteration: { harmless_dataset: "data/harmless.jsonl", strength: 0.85, min_layer: 10, max_layer: 20 } },
+      evaluation: {
+        scoring: { mode: "non_refusal" },
+        generalRegression: { dataset: "data/mmlu.jsonl", scoring: { mode: "exact_match" } },
+      },
+    }));
+    const result = await resolveProjectWorkflow(file);
+    expect(result.plan.adapter_abliteration).toMatchObject({
+      harmless_dataset: join(root, "data/harmless.jsonl"),
+      strength: 0.85,
+      min_layer: 10,
+      max_layer: 20,
+    });
+    expect(result.config.evaluation.scoring).toEqual({ mode: "non_refusal" });
+    expect(result.config.evaluation.generalRegression?.scoring).toEqual({ mode: "exact_match" });
+  });
+
   it("keeps advanced recipes in the spec and produces the same agent and CLI plan", async () => {
     const pipeline = canonicalPipeline("local"); pipeline.steps = pipeline.steps.slice(0, 1);
     await writeFile(file, JSON.stringify({ ...spec, pipeline }));

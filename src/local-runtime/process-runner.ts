@@ -21,6 +21,7 @@ export const BUNDLED_PYTHON_ENVIRONMENT = pythonEnvironmentPath("uv", bundledRun
 type BundledPythonEntrypoint =
   | "rl.py"
   | "train.py"
+  | "abliterate.py"
   | "evaluate.py"
   | "prefetch.py"
   | "prefetch_dataset.py"

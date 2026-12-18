@@ -98,6 +98,13 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
   if (identity) console.log(`Behavior spec: ${identity.path} (sha256 ${identity.sha256})`);
   const rl = plan.adapter_rl;
   if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
+  const ab = plan.adapter_abliteration;
+  if (ab) {
+    const layers = ab.min_layer !== undefined || ab.max_layer !== undefined
+      ? `layers ${ab.min_layer ?? 0}-${ab.max_layer ?? "end"}`
+      : "all layers";
+    console.log(`Abliteration: rank-1 LoRA (strength ${ab.strength}, ${layers}, up to ${ab.max_prompts} prompt pairs).`);
+  }
   for (const step of plan.steps) {
     console.log(`${step.id.padEnd(16)} ${step.uses.padEnd(10)} ${step.target}`);
     for (const transfer of step.transfers) console.log(`  transfer ${transfer.from}: ${transfer.from_target} -> ${transfer.to_target}`);

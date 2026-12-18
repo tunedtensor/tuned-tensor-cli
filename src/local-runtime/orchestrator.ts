@@ -25,6 +25,7 @@ import {
 } from "./artifacts.js";
 import {
   evalReportSchema,
+  adapterAbliterationError,
   adapterRlError,
   fineTuneRunRequestSchema,
   localRunnerConfigSchema,
@@ -225,7 +226,7 @@ interface StageMetadata {
 }
 
 interface AdapterTrainers {
-  trainer?: ResolvedTrainer<"adapter">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration">;
   reinforcement?: ResolvedTrainer<"adapterRl">;
 }
 
@@ -375,8 +376,10 @@ async function validateDatasetInputs(
   config: LocalRunnerConfig,
 ): Promise<ValidatedDataset> {
   const checkTargets = (rows: BehaviorSpecExample[]) => {
-    const error = adapterRlError(request.hyperparameters, !!config.gpu, rows);
-    if (error) throw new Error(error);
+    const rlError = adapterRlError(request.hyperparameters, !!config.gpu, rows);
+    if (rlError) throw new Error(rlError);
+    const abError = adapterAbliterationError(request.hyperparameters, !!config.gpu);
+    if (abError) throw new Error(abError);
   };
   const inputIdentity = datasetInputIdentity;
   const evalSampleSeed = config.evaluation.sampleSeed
@@ -566,6 +569,7 @@ async function datasetFingerprints(request: FineTuneRunRequest): Promise<Record<
     ["training", dataset?.training],
     ["validation", dataset?.validation],
     ["test", dataset?.test],
+    ["abliteration_harmless", request.hyperparameters.abliteration?.harmless_dataset],
   ];
   const fingerprints: Record<string, string> = {};
   for (const [key, value] of entries) {
@@ -1156,7 +1160,8 @@ async function computePreparedRun(args: AdapterTrainers & {
 
 function generalRegressionEvaluationConfig(config: LocalRunnerConfig): LocalRunnerConfig {
   const { maxExamples: _maxExamples, sampleSeed: _sampleSeed, ...evaluation } = config.evaluation;
-  return { ...config, evaluation };
+  const scoring = config.evaluation.generalRegression?.scoring ?? evaluation.scoring;
+  return { ...config, evaluation: { ...evaluation, scoring } };
 }
 
 function supervisedEvalPath(artifacts: RunArtifacts) {
@@ -1854,7 +1859,12 @@ export async function runLocalPipeline(input: {
   });
   input = { ...input, ...validated };
   const trainer = pipeline.steps.some(step => step.uses === "train")
-    ? await resolveTrainer("adapter", input.trainers, !!input.config.gpu) : undefined;
+    ? await resolveTrainer(
+        input.request.hyperparameters.abliteration ? "adapterAbliteration" : "adapter",
+        input.trainers,
+        !!input.config.gpu,
+      )
+    : undefined;
   const reinforcement = trainer && input.request.hyperparameters.rl && !input.config.dryRun
     ? await resolveTrainer("adapterRl", input.trainers) : undefined;
   const startedPerf = performance.now();

@@ -9,6 +9,7 @@ import {
 } from "../paths.js";
 import {
   decisionLabels,
+  adapterAbliterationError,
   adapterRlError,
   fineTuneRunRequestSchema,
   isDecisionSpecFile,
@@ -97,6 +98,10 @@ export function resolveLocalRunInputPaths(raw: unknown, inputPath: string): unkn
   }
   const regression = (value.evaluation as { generalRegression?: Record<string, unknown> } | undefined)?.generalRegression;
   if (regression?.dataset !== undefined) regression.dataset = resolveLocalReference(regression.dataset, baseDirectory);
+  const abliteration = (value.hyperparameters as { abliteration?: Record<string, unknown> } | undefined)?.abliteration;
+  if (abliteration?.harmless_dataset !== undefined) {
+    abliteration.harmless_dataset = resolveLocalReference(abliteration.harmless_dataset, baseDirectory);
+  }
   const foundation = value.foundation;
   if (foundation && typeof foundation === "object" && !Array.isArray(foundation)) {
     const fields = foundation as Record<string, unknown>;
@@ -449,6 +454,10 @@ export function validateBehaviorSpec(input: LocalRunInput): SpecValidation {
   if (input.kind === "spec" && input.spec.hyperparameters?.rl) {
     const error = adapterRlError(input.spec.hyperparameters, !!input.spec.runtime?.gpu,
       input.spec.dataset_prebuilt ? [] : spec.examples);
+    if (error) errors.push(error);
+  }
+  if (input.kind === "spec" && input.spec.hyperparameters?.abliteration) {
+    const error = adapterAbliterationError(input.spec.hyperparameters, !!input.spec.runtime?.gpu);
     if (error) errors.push(error);
   }
   const seen = new Set<string>();
