@@ -1,6 +1,6 @@
 # Local serving and coding harnesses
 
-`tt serve` verifies TT artifacts and launches **vLLM 0.32.0**. vLLM owns model
+`tt serve` verifies TT artifacts and launches **vLLM 0.35.0**. vLLM owns model
 execution, batching, KV/prefix caching, streaming, and native tool-call parsing.
 This local serving path connects the harness directly to vLLM. The serving dependencies are locked
 separately from training, in an external cache environment; an npm upgrade does
@@ -19,6 +19,9 @@ not mutate the training runtime.
   First launch installs the locked serving dependencies and may compile kernels;
   it needs substantially more time and disk than a warm request. CUDA JIT may
   require a working CUDA toolkit/C++ toolchain. Model loading remains offline.
+- On GB10 (compute capability 12.1), TT selects vLLM's Triton attention
+  backend because the default FlashAttention 2 kernel failed to compile on
+  the CUDA 13.0 driver. Other GPUs use vLLM's default backend selection.
 - Foundation model directories are supported through a temporary GPT-2 export;
   pass `tt serve foundation --checkpoint <model-dir> --tokenizer <tokenizer.json>`.
   The tokenizer must be the one used during training. Export checks vocabulary
@@ -184,6 +187,6 @@ budgets, and fresh harness sessions on an otherwise-idle machine. Test generated
 code independently; a tiny one-step adapter proves integration, not better
 coding. Pi's zero provider token prices do not mean zero hardware cost.
 
-References: [vLLM LoRA](https://docs.vllm.ai/en/v0.32.0/features/lora/),
+References: [vLLM LoRA](https://docs.vllm.ai/en/v0.35.0/features/lora/),
 [Nemotron tool configuration](https://docs.nvidia.com/nim/large-language-models/latest/get-started/advanced/get-started-nemotron-3.5-lightning.html),
 [OpenCode custom providers](https://opencode.ai/docs/providers/#custom-provider).

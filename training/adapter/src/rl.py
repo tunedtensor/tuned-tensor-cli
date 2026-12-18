@@ -1,6 +1,7 @@
 """Local LoRA reinforcement phase. The supervised adapter stays immutable."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import inspect
 import json
 import random
 
@@ -18,6 +19,19 @@ def stop_token_ids(model_eos: int | list[int] | None, tokenizer_eos: int) -> lis
     # Chat turn and document boundaries can differ (e.g. Qwen).
     ids = model_eos if isinstance(model_eos, list) else [model_eos]
     return list(dict.fromkeys(token for token in [*ids, tokenizer_eos] if token is not None))
+
+
+def completion_logits(model, input_ids, count):
+    # PEFT forwards kwargs, but only some underlying models accept logits_to_keep.
+    base = model.get_base_model() if isinstance(model, PeftModel) else model
+    try:
+        parameters = inspect.signature(getattr(base, "forward", base)).parameters
+    except (TypeError, ValueError):
+        parameters = {}
+    kwargs = {"logits_to_keep": count} if "logits_to_keep" in parameters else {}
+    # The last prompt position predicts the first completion token. Taking the
+    # suffix also works for models that always return the full sequence.
+    return model(input_ids=input_ids, use_cache=False, **kwargs).logits[0, -count:].float()
 
 
 def rollout(model, tokenizer, messages, generation, context_limit):
@@ -39,7 +53,7 @@ def rollout(model, tokenizer, messages, generation, context_limit):
     tokens = sequence[0, len(ids):]
     if not tokens.numel():
         raise ValueError("RL sample has no completion tokens")
-    logits = model(input_ids=sequence[:, :-1], use_cache=False).logits[0, len(ids)-1:].float()
+    logits = completion_logits(model, sequence[:, :-1], tokens.numel())
     log_probs = -torch.nn.functional.cross_entropy(logits, tokens, reduction="none")
     # Never award a correct-looking prefix cut short by the token limit.
     finished = tokens[-1].item() in generation.eos_token_id

@@ -212,14 +212,26 @@ class UpstreamLaunchTests(unittest.TestCase):
     def test_bootstrap_delegates_to_vllm_and_keeps_credentials_out_of_argv(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        upstream = Mock()
+        launched = []
+        upstream = Mock(side_effect=lambda: launched.append(sys.argv.copy()))
+        platform = Mock()
         with patch.dict(os.environ, {"TT_BASE_MODEL": "Qwen/Qwen3.5-2B", "TT_BASE_MODEL_REVISION": "15852e8c16360a2fea060d615a32b45270f8a8fc", "TT_MODEL_NAME": "base", "TT_PORT": "0", "TT_API_KEY": "fixture-secret"}, clear=True):
             with patch.object(serve, "prepare_model_source", return_value="/verified/snapshot"):
-                with patch.dict(sys.modules, {"vllm.entrypoints.cli.main": SimpleNamespace(main=upstream)}):
-                    serve.run_server()
-            upstream.assert_called_once()
+                with patch.dict(sys.modules, {
+                    "vllm.entrypoints.cli.main": SimpleNamespace(main=upstream),
+                    "vllm.platforms": SimpleNamespace(current_platform=platform),
+                }):
+                    for capability in [(12, 1), (12, 0), None]:
+                        platform.get_device_capability.return_value = capability
+                        serve.run_server()
+            self.assertEqual(len(launched), 3)
             self.assertEqual(os.environ["VLLM_API_KEY"], "fixture-secret")
-            self.assertNotIn("fixture-secret", " ".join(sys.argv))
+            for args in launched:
+                self.assertNotIn("fixture-secret", " ".join(args))
+            gb10, other, unknown = launched
+            self.assertEqual(gb10[gb10.index("--attention-backend") + 1], "TRITON_ATTN")
+            self.assertNotIn("--attention-backend", other)
+            self.assertNotIn("--attention-backend", unknown)
         self.assertFalse(hasattr(serve, "Handler"), "TT must not retain a second HTTP server")
 
     def test_import_is_safe_without_runtime_or_environment(self):

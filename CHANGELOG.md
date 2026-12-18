@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Security
+
+- Upgrade the isolated `tt serve` runtime to vLLM 0.35.0 to fix denial of service
+  through [chat template options](https://github.com/vllm-project/vllm/security/advisories/GHSA-6gwm-4grm-wq99)
+  and the [Responses API](https://github.com/vllm-project/vllm/security/advisories/GHSA-44jf-4chf-6hmq).
+  Restart running servers after upgrading.
+
+### Changed
+
+- Skip unused prompt logits during adapter and foundation RL scoring and
+  project only the final position during foundation generation. Adapter models
+  without `logits_to_keep` continue to use full logits.
+
 ## [0.33.0] - 2026-12-17
 
 ### Added
