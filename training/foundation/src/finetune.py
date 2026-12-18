@@ -6,7 +6,7 @@ import torch
 from tokenizers import Tokenizer
 from torch.nn import functional as F
 
-from common import load_config, require_cuda, write_json
+from common import MemoryGuard, load_config, require_cuda, write_json
 from data import IGNORE_INDEX, encode_sft_example, example_pairs
 from model import load_model, param_count, save_model
 
@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> None:
     config = load_config(argv)
     require_cuda("finetune")
     device = torch.device("cuda")
+    guard = MemoryGuard(torch, device)
     tokenizer = Tokenizer.from_file(str(Path(config["tokenizer_dir"]) / "tokenizer.json"))
     model = load_model(config["model_dir"], map_location=device)
     examples = example_pairs(config.get("examples") or [])
@@ -51,11 +52,12 @@ def main(argv: list[str] | None = None) -> None:
         str(config.get("system_prompt") or ""),
         examples,
         sequence_length,
-        device,
+        torch.device("cpu"),
     )
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-4)
     steps = max(1, int(config.get("steps") or 2))
     batch_size = max(1, int(config.get("batch_size") or 2))
+    physical = guard.model_batch(model, batch_size, sequence_length, training=True, accumulate=True)
     last_loss = 0.0
     model.train()
     for step in range(steps):
@@ -68,16 +70,21 @@ def main(argv: list[str] | None = None) -> None:
             indices = [(start + offset) % inputs.size(0) for offset in range(batch_size)]
             batch_inputs = inputs[indices]
             batch_labels = labels[indices]
-        logits = model(batch_inputs)
-        loss = F.cross_entropy(
-            logits.reshape(-1, logits.size(-1)),
-            batch_labels.reshape(-1),
-            ignore_index=IGNORE_INDEX,
-        )
+        # Keep the original loss denominator even when splits have different padding.
+        count = int((batch_labels != IGNORE_INDEX).sum())
+        if not count:
+            raise ValueError("No supervised tokens in batch.")
         optimizer.zero_grad(set_to_none=True)
-        loss.backward()
+        last_loss = 0.0
+        for x, y in zip(batch_inputs.split(physical), batch_labels.split(physical)):
+            guard.check()
+            logits = model(x.to(device))
+            loss = F.cross_entropy(logits.flatten(0, 1), y.flatten().to(device),
+                                   ignore_index=IGNORE_INDEX, reduction="sum") / count
+            loss.backward()
+            last_loss += float(loss.item())
+            del logits, loss
         optimizer.step()
-        last_loss = float(loss.item())
 
     output_dir = Path(config["output_dir"])
     save_model(model, output_dir)

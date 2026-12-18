@@ -46,7 +46,7 @@ class TrainingSeedTests(unittest.TestCase):
 
         def trainer(**kwargs):
             random.seed(kwargs["args"]["seed"])
-            return SimpleNamespace(train=lambda: SimpleNamespace(metrics={"train_loss": 1}))
+            return SimpleNamespace(train=lambda **kw: SimpleNamespace(metrics={"train_loss": 1}))
 
         scope = dict(
             hp_int=lambda name, default: seed if name == "seed" else default,
@@ -58,11 +58,12 @@ class TrainingSeedTests(unittest.TestCase):
             create_model_and_tokenizer=load_model, apply_lora=lora,
             AssistantOnlyDataset=Mock(), AssistantOnlyCollator=Mock(),
             chat_template_kwargs=lambda _: {}, CERTIFIED_BASE_MODEL="fixture/model",
-            TemporaryDirectory=TemporaryDirectory, TrainingArguments=training_args,
+            OUTPUT_DIR=Path(self.enterContext(TemporaryDirectory())), os=SimpleNamespace(environ={}),
+            RecoveryCallback=Mock(), TrainingArguments=training_args,
             Trainer=trainer, MODEL_DIR="unused",
         )
         exec(compile(ast.fix_missing_locations(module), "train.py", "exec"), scope)
-        metrics, _ = scope["run_training"]([], "fixture/model")
+        metrics, _ = scope["run_training"]([], "fixture/model", Mock(model_batch=Mock(return_value=1)))
         self.assertEqual(events, ["seed", "load", "lora"])
         self.assertEqual(arguments["seed"], seed)
         self.assertEqual(arguments["data_seed"], seed)

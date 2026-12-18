@@ -15,7 +15,7 @@ from tokenizers import Tokenizer
 from torch.nn import functional as F
 
 from checkpoint import CheckpointManager
-from common import append_jsonl, ensure_private_directory, load_config, make_private_file, require_cuda, write_json
+from common import MemoryGuard, append_jsonl, ensure_private_directory, load_config, make_private_file, require_cuda, write_json
 from data import (
     END,
     corpus_hash,
@@ -276,6 +276,7 @@ def main(argv: list[str] | None = None) -> None:
     config = load_config(argv)
     require_cuda("pretrain")
     device = torch.device("cuda")
+    guard = MemoryGuard(torch, device)
     torch.set_float32_matmul_precision("high")
     seed = int(config.get("seed") or 1337)
     torch.manual_seed(seed)
@@ -286,6 +287,11 @@ def main(argv: list[str] | None = None) -> None:
     sequence_length = int(config.get("sequence_length") or 64)
     depth = int(config.get("depth") or 2)
     model_config = model_config_from_depth(depth, tokenizer.get_vocab_size(), sequence_length)
+    width = model_config["width"]
+    # Reject infeasible models before allocating even the initial CPU copy.
+    parameters = 12 * depth * width**2 + width * (tokenizer.get_vocab_size() + sequence_length)
+    guard.plan(1, 16 * parameters, 0)
+    guard.check(4 * parameters)
     model = FoundationGPT(model_config).to(device)
 
     output_dir = ensure_private_directory(config["output_dir"])
@@ -336,6 +342,10 @@ def main(argv: list[str] | None = None) -> None:
         "seed": seed,
         "token_cache": token_metadata,
     }
+    # Fingerprint the requested batch so a resume with less free RAM can split it further.
+    physical = guard.model_batch(model, batch_size, sequence_length, training=True, accumulate=True)
+    accumulation_steps *= batch_size // physical
+    batch_size = physical
     manager = CheckpointManager(
         work_dir,
         stable_fingerprint(recovery_config),
@@ -371,6 +381,7 @@ def main(argv: list[str] | None = None) -> None:
         optimizer.zero_grad(set_to_none=True)
         accumulated_loss = 0.0
         for _microstep in range(accumulation_steps):
+            guard.check()
             rows = token_batch(
                 tokens,
                 samples_consumed=samples_consumed,
@@ -397,6 +408,7 @@ def main(argv: list[str] | None = None) -> None:
                 raise FloatingPointError(f"Non-finite pretraining loss at step {step}: {raw_loss.item()}")
             loss.backward()
             accumulated_loss += float(raw_loss.item())
+            del logits, raw_loss, loss
             samples_consumed += batch_size
             tokens_seen += int(labels.numel())
         gradient_norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clip).item())
@@ -437,12 +449,14 @@ def main(argv: list[str] | None = None) -> None:
             last_log_tokens = tokens_seen
 
         checkpoint_due = (
-            completed_step % checkpoint_steps == 0
+            completed_step == 1
+            or completed_step % checkpoint_steps == 0
             or now - last_checkpoint_time >= checkpoint_seconds
             or completed_step == steps
             or stop.signal_number is not None
         )
         if checkpoint_due:
+            guard.check(sum(p.nbytes for p in model.parameters()))
             reason = "signal" if stop.signal_number is not None else ("complete" if completed_step == steps else "periodic")
             checkpoint = manager.save(
                 model, optimizer, scheduler,

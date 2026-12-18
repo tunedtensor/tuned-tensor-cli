@@ -1843,6 +1843,7 @@ async function runReportStage(args: {
 }
 
 export async function runLocalPipeline(input: {
+  resumeDir?: string;
   trainers?: TrainingBackends;
   request: FineTuneRunRequest;
   config: LocalRunnerConfig;
@@ -1858,6 +1859,16 @@ export async function runLocalPipeline(input: {
     config: input.config,
   });
   input = { ...input, ...validated };
+  if (input.resumeDir) {
+    // Read only the previous run identity. All settings come from the validated current request.
+    const previous = fineTuneRunRequestSchema.parse(await readJson(join(input.resumeDir, "request.json")));
+    const request = { ...input.request, run_id: previous.run_id };
+    const expected = resolveRunArtifacts({ artifactRoot: input.config.artifactRoot, prefix: artifactPrefix(request) });
+    if (resolve(input.resumeDir) !== expected.runDir || canonicalJson(request) !== canonicalJson(previous)) {
+      throw new Error("Adapter resume requires the original run directory and unchanged training request.");
+    }
+    input = { ...input, request };
+  }
   const trainer = pipeline.steps.some(step => step.uses === "train")
     ? await resolveTrainer(
         input.request.hyperparameters.abliteration ? "adapterAbliteration" : "adapter",

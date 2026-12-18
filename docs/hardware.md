@@ -38,3 +38,43 @@ warnings use conservative advisory thresholds (8 GiB available working memory,
 Batch size, sequence length, training mode and other running applications matter.
 CPU evaluation does not imply that `tt serve` can run on CPU. Agent chat still
 needs a model provider; local data commands do not.
+
+## Training and evaluation memory limits
+
+The bundled PyTorch workers check memory on the machine running the job.
+Look for `[memory]` in the stage log to see available RAM, the CUDA allocator
+limit, estimated peak usage and any batch reduction.
+
+On integrated CUDA hardware such as DGX Spark, the CPU and GPU share RAM.
+TT targets a reserve of 20% of physical RAM, up to 24 GiB. It caps the
+PyTorch allocator using the smaller of available RAM and free GPU memory,
+after subtracting the reserve and a CUDA margin of 5% (up to 4 GiB).
+A stricter existing allocator limit wins. Discrete GPUs have separate budgets.
+Linux workers use `MemAvailable` and exclude swap. Other systems use host
+memory checks when the runtime provides psutil.
+
+TT checks standard local adapter weight headers before loading and estimates
+batch memory from model dimensions, trainable parameters and token counts.
+When possible, workers shrink physical batches and accumulate gradients to
+preserve the requested examples per optimizer update. Throughput and floating
+point results can change. Estimates vary with model architecture and input.
+A worker can still fail if one example is too large.
+
+Workers check headroom between batches. A sustained drop below one quarter
+of the reserve triggers an emergency exit of the worker (code 75). This can
+lose progress since the last complete checkpoint. Other programs and allocations
+outside PyTorch can still exhaust RAM. These limits apply to the bundled workers.
+Separate scripts and the vLLM server manage their own memory.
+
+### Recovering an interrupted run
+
+Free memory on the training host, then run
+`tt pipeline run --spec tunedtensor.json --resume <run-directory>` with the
+original inputs. Use the run directory containing `request.json` for adapters.
+Standard supervised adapter training saves after the first optimizer step and
+every 50 steps, keeping two checkpoints per matching configuration under
+`recovery/`. Changed worker code, training data, precision or physical batch
+settings can require fresh training. Adapter evaluation reuses complete batches
+with matching identities. Foundation pretraining saves after the first step
+and on its configured schedule. Other interrupted stages may restart from
+the beginning. Decision runs require a new output directory.

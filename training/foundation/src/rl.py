@@ -6,7 +6,7 @@ import torch
 from tokenizers import Tokenizer
 from torch.nn import functional as F
 
-from common import load_config, require_cuda, write_json
+from common import MemoryGuard, load_config, require_cuda, write_json
 from data import END, encode_generation_prompt, example_pairs, numeric_reward
 from model import FoundationGPT, load_model, param_count, save_model
 
@@ -60,11 +60,13 @@ def main(argv: list[str] | None = None) -> None:
     config = load_config(argv)
     require_cuda("rl")
     device = torch.device("cuda")
+    guard = MemoryGuard(torch, device)
     tokenizer = Tokenizer.from_file(str(Path(config["tokenizer_dir"]) / "tokenizer.json"))
     model = load_model(config["model_dir"], map_location=device)
     examples = example_pairs(config.get("examples") or [])
     if not examples:
         raise SystemExit("Foundation RL needs chat examples with verifiable answers.")
+    guard.model_batch(model, 1, int(model.config["sequence_length"]), training=True)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
     generator = torch.Generator(device=device)
     generator.manual_seed(int(config.get("seed") or 0))
@@ -72,6 +74,7 @@ def main(argv: list[str] | None = None) -> None:
     last_reward = 0.0
     last_loss = 0.0
     for step in range(steps):
+        guard.check()
         example = examples[step % len(examples)]
         context_length = int(model.config["sequence_length"])
         prompt_ids, completion_tokens = encode_generation_prompt(

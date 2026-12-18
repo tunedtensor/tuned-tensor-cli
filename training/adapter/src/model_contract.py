@@ -1,7 +1,13 @@
 from __future__ import annotations
 
+import math
 import re
+import sys
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from memory_guard import MemoryGuard
 
 
 CERTIFIED_BASE_MODEL = "Qwen/Qwen3.5-2B"
@@ -20,6 +26,33 @@ CERTIFIED_BASE_MODELS = (CERTIFIED_BASE_MODEL, NEMOTRON_BASE_MODEL, MUSE_GLIMMER
 # the run pins an immutable commit. Node enforces the same contract.
 HUGGING_FACE_REPO_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
 COMMIT_SHA = re.compile(r"[0-9a-fA-F]{40}")
+
+
+def check_weight_storage(guard: MemoryGuard, source: str, revision: str | None) -> None:
+    """Estimate CUDA storage from local tensor headers before staging any weights."""
+    if guard.limit is None:
+        return
+    directory = Path(source)
+    if not directory.is_dir():
+        from huggingface_hub import try_to_load_from_cache
+        cached = try_to_load_from_cache(source, "config.json", revision=revision)
+        if not isinstance(cached, str):
+            return
+        directory = Path(cached).parent
+    from safetensors import safe_open
+    single = directory / "model.safetensors"
+    shards = [single] if single.is_file() else sorted(directory.glob("model-*-of-*.safetensors"))
+    # Only count ordinary floating-point weights. Packed/quantized formats
+    # and runtime-only buffers are covered by the allocator limit.
+    size = 0
+    for shard in shards:
+        with safe_open(shard, framework="pt", device="cpu") as weights:
+            for name in weights.keys():
+                tensor = weights.get_slice(name)
+                if tensor.get_dtype() in ("BF16", "F16", "F32"):
+                    size += 2 * math.prod(tensor.get_shape())
+    if size:
+        guard.plan(1, size, 0)
 
 
 def cuda_model_load_device_map(torch_runtime: Any) -> dict[str, int] | None:

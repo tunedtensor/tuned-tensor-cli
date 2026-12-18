@@ -7,7 +7,7 @@ import torch
 from tokenizers import Tokenizer
 from torch.nn import functional as F
 
-from common import load_config, write_json
+from common import MemoryGuard, load_config, write_json
 from data import END, decoded_byte_count, encode_generation_prompt, example_pairs, iter_corpus_documents, smoke_corpus, window_tokens
 from model import bits_per_byte, generate, load_model
 
@@ -16,15 +16,21 @@ def pick_device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def evaluate_bpb(model, tokenizer: Tokenizer, corpus: str, sequence_length: int, device: torch.device) -> dict[str, float | int]:
+def evaluate_bpb(model, tokenizer: Tokenizer, corpus: str, sequence_length: int, device: torch.device, guard=None) -> dict[str, float | int]:
     windows = window_tokens(tokenizer.encode(corpus).ids, sequence_length)
     tensor = torch.tensor(windows[:8], dtype=torch.long, device=device)
     inputs = tensor[:, :-1]
     labels = tensor[:, 1:]
     model.eval()
     with torch.no_grad():
-        logits = model(inputs)
-        nll = F.cross_entropy(logits.reshape(-1, logits.size(-1)), labels.reshape(-1), reduction="sum")
+        batch = guard.model_batch(model, len(inputs), sequence_length) if guard else len(inputs)
+        nll = torch.zeros((), device=device)
+        for x, y in zip(inputs.split(batch), labels.split(batch)):
+            if guard:
+                guard.check()
+            logits = model(x)
+            nll += F.cross_entropy(logits.flatten(0, 1), y.flatten(), reduction="sum")
+            del logits
     byte_count = max(decoded_byte_count(tokenizer, labels.detach().cpu().tolist()), 1)
     return {
         "nll": float(nll.item()),
@@ -40,11 +46,14 @@ def evaluate_chat(
     system_prompt: str,
     examples: list[dict[str, str]],
     device: torch.device,
+    guard=None,
 ) -> dict[str, float | int | list[dict[str, str | bool]]]:
     rows: list[dict[str, str | bool]] = []
     correct = 0
     model.eval()
     for example in examples:
+        if guard:
+            guard.check()
         context_length = int(model.config["sequence_length"])
         prompt_ids, completion_tokens = encode_generation_prompt(
             tokenizer,
@@ -111,10 +120,12 @@ def main(argv: list[str] | None = None) -> None:
     config = load_config(argv)
     evaluator = str(config.get("evaluator") or "bpb")
     device = pick_device()
+    guard = MemoryGuard(torch, device)
     tokenizer = Tokenizer.from_file(str(Path(config["tokenizer_dir"]) / "tokenizer.json"))
     model = load_model(config["model_dir"], map_location=device)
     examples = example_pairs(config.get("examples") or [])
     sequence_length = int(config.get("sequence_length") or model.config["sequence_length"])
+    guard.model_batch(model, 1, sequence_length, last_token=True)
     output_dir = Path(config["output_dir"])
     metrics: dict = {"ok": True, "evaluator": evaluator, "device": str(device)}
     if evaluator == "bpb":
@@ -127,9 +138,9 @@ def main(argv: list[str] | None = None) -> None:
         else:
             corpus = smoke_corpus(examples, int(config.get("max_chars") or 20_000), extra=str(config.get("system_prompt") or ""))
             metrics["held_out"] = False
-        metrics.update(evaluate_bpb(model, tokenizer, corpus, sequence_length, device))
+        metrics.update(evaluate_bpb(model, tokenizer, corpus, sequence_length, device, guard))
     elif evaluator == "chat":
-        metrics.update(evaluate_chat(model, tokenizer, str(config.get("system_prompt") or ""), examples, device))
+        metrics.update(evaluate_chat(model, tokenizer, str(config.get("system_prompt") or ""), examples, device, guard))
     elif evaluator == "inference":
         prompt = examples[0]["input"] if examples else "hello"
         metrics.update(evaluate_inference(

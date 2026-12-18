@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import tarfile
@@ -17,11 +18,13 @@ from transformers import (
 )
 
 from model_contract import (
+    MemoryGuard,
     CERTIFIED_BASE_MODEL,
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
     chat_template_kwargs,
+    check_weight_storage,
     cuda_model_load_device_map,
     uncertified_load_kwargs,
 )
@@ -225,6 +228,8 @@ def collect_layer_means(
     texts: list[str],
     batch_size: int,
     max_length: int,
+    guard: MemoryGuard,
+    forward_kwargs: dict[str, int],
 ) -> list[torch.Tensor]:
     num_layers = len(layers)
     sums: list[torch.Tensor | None] = [None] * num_layers
@@ -250,6 +255,7 @@ def collect_layer_means(
     try:
         with torch.inference_mode():
             for start in range(0, len(texts), batch_size):
+                guard.check()
                 batch = texts[start : start + batch_size]
                 encoded = tokenizer(
                     batch,
@@ -260,7 +266,7 @@ def collect_layer_means(
                     add_special_tokens=False,
                 )
                 encoded = {k: v.to(target_device) for k, v in encoded.items()}
-                model(**encoded, use_cache=False)
+                model(**encoded, use_cache=False, **forward_kwargs)
                 count += len(batch)
     finally:
         for handle in handles:
@@ -335,6 +341,8 @@ def main() -> None:
         local_source=Path(model_source).is_dir(),
     )
     cuda = require_cuda()
+    guard = MemoryGuard(torch, "cuda")
+    check_weight_storage(guard, model_source, hp("base_model_revision"))
     seed = hp_int("seed", 42)
     set_seed(seed)
 
@@ -390,6 +398,13 @@ def main() -> None:
     model.eval()
 
     layer_prefix, layers, hidden_size = find_transformer_layers(model)
+    # Hooks consume hidden states only. Avoid the full sequence-by-vocabulary output.
+    try:
+        supports_suffix = "logits_to_keep" in inspect.signature(model.forward).parameters
+    except (ValueError, TypeError):
+        supports_suffix = False
+    forward_kwargs = {"logits_to_keep": 1} if supports_suffix else {}
+    batch_size = guard.model_batch(model, batch_size, max_length, last_token=supports_suffix)
     num_layers = len(layers)
     min_layer = hp_int("abliteration_min_layer", 0)
     max_layer = hp_int("abliteration_max_layer", num_layers - 1)
@@ -406,8 +421,8 @@ def main() -> None:
         flush=True,
     )
 
-    harmful_means = collect_layer_means(model, tokenizer, layers, harmful_texts, batch_size, max_length)
-    harmless_means = collect_layer_means(model, tokenizer, layers, harmless_texts, batch_size, max_length)
+    harmful_means = collect_layer_means(model, tokenizer, layers, harmful_texts, batch_size, max_length, guard, forward_kwargs)
+    harmless_means = collect_layer_means(model, tokenizer, layers, harmless_texts, batch_size, max_length, guard, forward_kwargs)
     directions, raw_norms = compute_refusal_directions(harmful_means, harmless_means)
 
     writers = discover_residual_writers(layers, layer_prefix, hidden_size, min_layer, max_layer)

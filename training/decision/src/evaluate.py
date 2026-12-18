@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import torch
 
+from common import MemoryGuard
 from common import QUESTION_ID, load_agent, load_config, option_labels, pick_device, read_jsonl, write_json, write_jsonl
 
 
@@ -24,9 +25,11 @@ def answer_distribution(question: dict[str, Any], answer: dict[str, Any]) -> dic
     return {label: float(answer["probabilities"][label]) for label in labels}
 
 
-def predict_rows(agent, question: dict[str, Any], rows: list[dict[str, Any]], batch_size: int) -> list[dict[str, Any]]:
+def predict_rows(agent, question: dict[str, Any], rows: list[dict[str, Any]], batch_size: int, guard=None) -> list[dict[str, Any]]:
     predictions: list[dict[str, Any]] = []
     for start in range(0, len(rows), batch_size):
+        if guard:
+            guard.check()
         batch = rows[start:start + batch_size]
         began = time.perf_counter()
         results = agent.predict_batch([row["input"] for row in batch], {QUESTION_ID: question}, batch_size=batch_size)
@@ -48,6 +51,7 @@ def predict_rows(agent, question: dict[str, Any], rows: list[dict[str, Any]], ba
 def main() -> None:
     config = load_config()
     device = pick_device(config.get("device"))
+    guard = MemoryGuard(torch, device)
     rows = read_jsonl(config["inputs_path"])
     for row in rows:
         if set(row) != {"id", "input"}:
@@ -59,15 +63,16 @@ def main() -> None:
     if not rows or batch_size < 1:
         raise ValueError("Expected nonempty evaluation data and positive batch size.")
     # predict_batch returns Python probabilities, synchronizing device work.
+    batch_size = guard.model_batch(agent.model, batch_size, agent.cfg.get("max_len", 512), last_token=True)
     warmup = rows[:batch_size]
     # A disabled outer scope preserves Laya's own autocast policy while
     # reusing the read-only CUDA weight casts across calls on the same agent.
     cache = bool(config.get("cache_casts")) and agent.device.type == "cuda" and agent.amp_enabled
     with torch.autocast("cuda", enabled=False) if cache else nullcontext():
         for _ in range(3):
-            predict_rows(agent, config["question"], warmup, batch_size)
+            predict_rows(agent, config["question"], warmup, batch_size, guard)
         began = time.perf_counter()
-        predictions = predict_rows(agent, config["question"], rows, batch_size)
+        predictions = predict_rows(agent, config["question"], rows, batch_size, guard)
         elapsed = time.perf_counter() - began
     write_jsonl(config["output_path"], predictions)
     write_json(config["metrics_path"], {

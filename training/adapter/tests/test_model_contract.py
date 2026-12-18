@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import sys
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,12 +22,24 @@ from model_contract import (
     assert_certified_model_config,
     chat_template_kwargs,
     cuda_model_load_device_map,
+    check_weight_storage,
     parse_lora_target_modules,
     uncertified_load_kwargs,
 )
 
 
 class ModelContractTests(unittest.TestCase):
+    def test_sizes_local_shards_for_bf16_before_model_loading(self):
+        import torch
+        from safetensors.torch import save_file
+        guard = Mock()
+        with TemporaryDirectory() as directory:
+            for index in (1, 2):
+                path = Path(directory) / f"model-{index:05d}-of-00002.safetensors"
+                save_file({"weight": torch.zeros(10, 20, dtype=torch.float32)}, str(path))
+            check_weight_storage(guard, directory, None)
+            guard.plan.assert_called_once_with(1, 800, 0)
+
     def test_cuda_loading_stages_integrated_devices_on_cpu(self) -> None:
         for integrated, expected in [(True, None), (False, {"": 2})]:
             runtime = SimpleNamespace(cuda=SimpleNamespace(

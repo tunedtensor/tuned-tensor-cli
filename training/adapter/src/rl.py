@@ -64,6 +64,7 @@ def rollout(model, tokenizer, messages, generation, context_limit):
 def main():
     sft.assert_certified_request()
     sft.require_cuda()
+    guard = sft.MemoryGuard(torch, "cuda")
     seed = sft.hp_int("seed", 42)
     sft.set_seed(seed)
     algorithm, reward = sft.hp("rl_algorithm"), sft.hp("rl_reward")
@@ -75,13 +76,16 @@ def main():
         raise ValueError("Invalid RL training settings")
 
     rows = sft.load_rows()
-    base, tokenizer, _ = sft.create_model_and_tokenizer(sft.resolve_model_source())
+    source = sft.resolve_model_source()
+    sft.check_weight_storage(guard, source, sft.hp("base_model_revision"))
+    base, tokenizer, _ = sft.create_model_and_tokenizer(source)
     with TemporaryDirectory() as tmp:
         source = resolve_adapter_path(sft.hp("rl_adapter"), Path(tmp))
         if not source or not (Path(source) / "adapter_config.json").is_file():
             raise ValueError("Missing supervised adapter")
         model = PeftModel.from_pretrained(base, source, is_trainable=True, local_files_only=True)
     model.eval()
+    guard.model_batch(model, 1, sft.hp_int("max_seq_length", 2048), training=True)
     params = [p for p in model.parameters() if p.requires_grad]
     optimizer = torch.optim.AdamW(params, lr=rate, weight_decay=0)
     # Full categorical sampling keeps the sampled policy equal to the scored policy.
@@ -92,6 +96,7 @@ def main():
     rng = random.Random(seed)
     total = 0.0
     for step in range(steps):
+        guard.check()
         if step % len(rows) == 0:
             rng.shuffle(rows)
         messages = rows[step % len(rows)]["messages"]

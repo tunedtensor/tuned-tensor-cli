@@ -239,7 +239,7 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--spec <path>", "Local behavior spec", DEFAULT_SPEC_FILE)
     .option("--config <path>", "Local runtime config")
     .option("--output <path>", "Foundation or decision run directory (must not already exist)")
-    .option("--resume <path>", "Resume a foundation run directory")
+    .option("--resume <path>", "Resume a foundation or adapter run directory")
     .option("--only <ids>", "Comma-separated step IDs to include")
     .option("--skip <ids>", "Comma-separated step IDs to omit")
     .option("--verbose", "Also stream training and evaluation process logs")
@@ -284,7 +284,7 @@ export function registerPipelineCommands(parent: Command): void {
         return;
       }
       if (input.kind === "decision-spec") {
-        if (options.resume) throw new Error("--resume is only valid for foundation pipelines.");
+        if (options.resume) throw new Error("--resume is only valid for foundation and adapter pipelines.");
         const result = await withCooking(animate, write => runDecisionPipeline({
           spec: input.spec,
           plan,
@@ -296,8 +296,8 @@ export function registerPipelineCommands(parent: Command): void {
         printDecisionSummary(result);
         return;
       }
-      if (options.output || options.resume) {
-        throw new Error("--output is only valid for foundation and decision pipelines; --resume only for foundation.");
+      if (options.output) {
+        throw new Error("--output is only valid for foundation and decision pipelines.");
       }
       const localPipeline: LocalPipeline = {
         version: 1,
@@ -312,6 +312,7 @@ export function registerPipelineCommands(parent: Command): void {
         const { request } = await ensureDatasetCached({ request: applySpecLock(input.request, lock), config, reporter });
         if (spec) await enforceSpecLock({ specPath: spec.path, request, config, reporter });
         return runLocalPipeline({
+          ...(options.resume ? { resumeDir: resolve(options.resume) } : {}),
           request,
           config,
           pipeline: localPipeline,

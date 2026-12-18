@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { activateModel, getActiveModel } from "../../local-runtime/active-model.js";
 import { adapterRlSchema, fineTuneRunRequestSchema, localRunnerConfigSchema } from "../../local-runtime/contracts.js";
-import { runLocalFineTune } from "../../local-runtime/orchestrator.js";
+import { canonicalLocalPipeline, runLocalPipeline, runLocalFineTune } from "../../local-runtime/orchestrator.js";
 import { runLoggedProcess } from "../../local-runtime/process-runner.js";
 import { createLocalStore } from "../../local-runtime/store.js";
 
@@ -448,13 +448,31 @@ describe("local adapter workflow contract", () => {
     expect(vi.mocked(runLoggedProcess).mock.calls.some(([args]) => args.stage === "evaluating_candidate")).toBe(false);
   });
 
+  it("resumes the same adapter run and rejects a changed training request", async () => {
+    const { config } = await setup();
+    const original = await runLocalFineTune({ request: request(), config });
+    const training = vi.mocked(runLoggedProcess).mock.calls.find(([args]) => args.stage === "training");
+    expect(training?.[0].env?.TT_RECOVERY_DIR).toMatch(/recovery[\\/][0-9a-f]{64}$/);
+    const retry = {
+      request: { ...request(), run_id: secondRunId }, config, pipeline: canonicalLocalPipeline(),
+      resumeDir: original.artifactDir,
+    };
+    vi.mocked(runLoggedProcess).mockClear();
+    const resumed = await runLocalPipeline(retry);
+    expect(resumed.request.run_id).toBe(firstRunId);
+    expect(runLoggedProcess).not.toHaveBeenCalled();
+    await expect(runLocalPipeline({ ...retry, request: {
+      ...retry.request, hyperparameters: { ...retry.request.hyperparameters, n_epochs: 2 },
+    } })).rejects.toThrow(/unchanged training request/);
+  }, 20_000);
+
   it("a replacement evaluator invalidates both prediction caches without retraining", async () => {
     const { config } = await setup();
     const input = request();
     // Edit an isolated copy of the bundled worker without bumping the CLI version.
     const pkg = fileURLToPath(new URL("../../../", import.meta.url));
     const adapter = "training/adapter";
-    for (const file of ["package.json", adapter + "/pyproject.toml", adapter + "/uv.lock", adapter + "/src"]) {
+    for (const file of ["package.json", "training/memory_guard.py", adapter + "/pyproject.toml", adapter + "/uv.lock", adapter + "/src"]) {
       await cp(join(pkg, file), join(root, file), { recursive: true });
     }
     vi.spyOn(runtime, "localRuntimePackageRoot").mockReturnValue(root);
