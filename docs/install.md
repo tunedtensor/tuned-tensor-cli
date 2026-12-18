@@ -33,7 +33,7 @@ dist-tag or version on `sh`, not `curl`:
 
 ```bash
 curl -fsSL https://tunedtensor.com/install.sh | TT_VERSION=beta sh
-curl -fsSL https://tunedtensor.com/install.sh | TT_VERSION=0.33.0 sh
+curl -fsSL https://tunedtensor.com/install.sh | TT_VERSION=0.33.1 sh
 ```
 
 Or install the package directly:
