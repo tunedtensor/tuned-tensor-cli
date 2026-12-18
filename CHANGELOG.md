@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-18
+
+### Added
+
+- Resume interrupted supervised adapter training with
+  `tt pipeline run --resume <run-directory>` and the original training request.
+  TT saves a checkpoint after the first optimizer step and every 50 steps.
+  Foundation pretraining also saves after its first step.
+- Add a local CUDA adapter backend for refusal-direction abliteration and
+  a `non_refusal` evaluation scorer. See the [adapter guide](docs/local-runtime/abliteration.md).
+
+### Changed
+
+- Training and evaluation workers check available memory, cap the PyTorch
+  CUDA allocator and reduce batch sizes when needed. On integrated GPUs
+  such as DGX Spark, TT targets a system reserve of 20% of RAM, up to 24 GiB.
+  Workers exit under sustained critical memory pressure. See
+  [memory limits and recovery](docs/hardware.md#training-and-evaluation-memory-limits).
+
 ## [0.33.1] - 2026-12-18
 
 ### Security
