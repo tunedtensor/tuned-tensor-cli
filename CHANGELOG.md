@@ -2,12 +2,19 @@
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-18
+
 ### Security
 
 - Upgrade the isolated `tt serve` runtime to vLLM 0.35.0 to fix denial of service
   through [chat template options](https://github.com/vllm-project/vllm/security/advisories/GHSA-6gwm-4grm-wq99)
   and the [Responses API](https://github.com/vllm-project/vllm/security/advisories/GHSA-44jf-4chf-6hmq).
   Restart running servers after upgrading.
+
+### Fixed
+
+- Use Triton attention on NVIDIA GB10 to avoid a FlashAttention 2
+  compilation failure during `tt serve` startup with the CUDA 13.0 driver.
 
 ### Changed
 
