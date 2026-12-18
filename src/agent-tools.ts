@@ -598,6 +598,12 @@ export function createTunedTensorTools(
           example: { steps: 16, reward: "exact_match" },
           note: "The train step runs supervised LoRA first, then REINFORCE. Use exact_match for labels or numeric_accuracy for plain decimals. Compare all three held-out scores independently of training reward.",
         },
+        optional_abliteration: {
+          enabled_when: "hyperparameters.abliteration is present",
+          placement: "local CUDA only",
+          example: { harmless_dataset: "data/harmless.jsonl", strength: 0.85, min_layer: 10, max_layer: 20, max_prompts: 128 },
+          note: "Computes per-layer refusal directions from harmful (training split) vs. harmless_dataset prompts and writes a rank-1 PEFT LoRA on residual-stream writers. Pair with evaluation.scoring.mode='non_refusal' and a capability gate in evaluation.generalRegression (with scoring.mode='exact_match').",
+        },
         model_guidance: "For an uncertified text causal LM confirm its repo, explain generic LoRA and unverified fit, and obtain agreement. Pin hyperparameters.base_model_revision to the actual 40-character commit. Only safetensors, no remote code.",
         data: "Use inline examples or dataset_prebuilt. For Hugging Face pin repo, revision and distinct training and validation/test JSONL or Parquet files. Map columns with input/output or messages. Inspect samples before editing. For unsplit chat JSONL inspect_dataset_file then prepare_dataset_split (default 80/10/10, seed 42).",
         results: ["tt runs list", "tt runs get <run-id>", "tt runs report <run-id>", "tt models list", "tt serve <model-id>"],

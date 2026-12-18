@@ -37,7 +37,7 @@ Free and open source (Apache-2.0). No account, sign-in, hosted service or usage 
 
 | Engine | What it does | Runs on |
 | --- | --- | --- |
-| **Adapter** (default) | LoRA fine-tuning of an open chat model, such as `Qwen/Qwen3.5-2B`, with optional [reinforcement learning](docs/local-runtime/adapter-rl.md) | NVIDIA CUDA, local or AWS for supervised training. RL requires local CUDA |
+| **Adapter** (default) | LoRA fine-tuning of an open chat model, such as `Qwen/Qwen3.5-2B`, with optional [reinforcement learning](docs/local-runtime/adapter-rl.md) or [refusal-direction abliteration](docs/local-runtime/abliteration.md) | NVIDIA CUDA, local or AWS for supervised training. RL and abliteration require local CUDA |
 | **Decision** | A small classifier-style model that picks a label, answers yes/no or gives a score, with a probability per label | CPU, Apple MPS or CUDA |
 | **Foundation** | A small GPT and tokenizer trained from scratch, for learning and experiments | NVIDIA CUDA, local or AWS |
 
@@ -242,6 +242,7 @@ provider. `tt` also checks the public npm registry for updates at most every
 - [Composable pipelines](docs/pipelines.md)
 - [Runs, audit and serving](docs/runs-and-serving.md)
 - [Decision models](docs/local-runtime/decision.md)
+- [Refusal-direction abliteration](docs/local-runtime/abliteration.md)
 - [Prepare labelled JSONL and redact text locally](docs/datasets.md#prepare-labelled-jsonl)
 - [Predict decisions and benchmark models](docs/local-runtime/decision.md#predict-decisions)
 - [Background runs](docs/local-runtime/background-runs.md)

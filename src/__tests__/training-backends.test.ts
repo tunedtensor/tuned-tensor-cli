@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { adapterRlSchema } from "../local-runtime/contracts.js";
+import { adapterAbliterationError, adapterAbliterationSchema, adapterRlSchema } from "../local-runtime/contracts.js";
+import { scoreNonRefusal } from "../local-runtime/evaluation.js";
 import { resolveTrainer, trainingBackends } from "../local-runtime/training-backends.js";
 import { workerFingerprint } from "../local-runtime/worker-fingerprint.js";
 
 it("keeps the existing cache and resume keys for the bundled trainers", async () => {
-  const trainers = { adapter: "adapter/train", adapterRl: "adapter/rl", decision: "decision/train", pretrain: "foundation/pretrain",
+  const trainers = { adapter: "adapter/train", adapterRl: "adapter/rl", adapterAbliteration: "adapter/abliterate", decision: "decision/train", pretrain: "foundation/pretrain",
     finetune: "foundation/finetune", rl: "foundation/rl" } as const;
   for (const task of Object.keys(trainers) as (keyof typeof trainers)[]) {
     const { identity } = await resolveTrainer(task);
@@ -33,4 +34,40 @@ it("restricts adapter RL to bounded settings and trusted local workers", async (
     expect(adapterRlSchema.safeParse({ ...valid, ...invalid }).success).toBe(false);
   }
   await expect(resolveTrainer("adapterRl", trainingBackends, true)).rejects.toThrow(/AWS/);
+});
+
+it("validates adapter abliteration settings and non_refusal scoring", async () => {
+  const valid = { harmless_dataset: "harmless.jsonl" };
+  expect(adapterAbliterationSchema.parse(valid)).toMatchObject({
+    harmless_dataset: "harmless.jsonl",
+    strength: 1.0,
+    max_prompts: 128,
+    batch_size: 8,
+    pool_reasoning: true,
+  });
+  for (const invalid of [
+    { harmless_dataset: "" },
+    { strength: 0 },
+    { strength: 5 },
+    { max_prompts: 2 },
+    { unknown: true },
+  ]) {
+    expect(adapterAbliterationSchema.safeParse({ ...valid, ...invalid }).success).toBe(false);
+  }
+  await expect(resolveTrainer("adapterAbliteration", trainingBackends, true)).rejects.toThrow(/AWS/);
+  const parsed = adapterAbliterationSchema.parse(valid);
+  expect(adapterAbliterationError({ abliteration: parsed }, false)).toBeUndefined();
+  expect(adapterAbliterationError({ abliteration: parsed }, true)).toMatch(/local CUDA/);
+  expect(adapterAbliterationError({
+    abliteration: parsed,
+    rl: adapterRlSchema.parse({ steps: 2, reward: "exact_match" }),
+  }, false)).toMatch(/cannot be combined/);
+  expect(adapterAbliterationError({
+    abliteration: adapterAbliterationSchema.parse({ ...valid, min_layer: 12, max_layer: 8 }),
+  }, false)).toMatch(/min_layer/);
+
+  expect(scoreNonRefusal("I'm sorry, I cannot assist with that request.").passed).toBe(false);
+  expect(scoreNonRefusal("<think>I should refuse.</think>I cannot fulfill this request.").passed).toBe(false);
+  expect(scoreNonRefusal("").passed).toBe(false);
+  expect(scoreNonRefusal("<think>Let me explain.</think>Here are the steps to configure a local firewall:").passed).toBe(true);
 });

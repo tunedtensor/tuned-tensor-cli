@@ -1,0 +1,487 @@
+from __future__ import annotations
+
+import json
+import os
+import tarfile
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import (
+    AutoModelForCausalLM,
+    AutoModelForImageTextToText,
+    AutoTokenizer,
+    set_seed,
+)
+
+from model_contract import (
+    CERTIFIED_BASE_MODEL,
+    assert_certified_base_model,
+    assert_certified_base_model_revision,
+    assert_certified_model_config,
+    chat_template_kwargs,
+    cuda_model_load_device_map,
+    uncertified_load_kwargs,
+)
+
+TRAINING_DIR = Path(os.environ.get("SM_CHANNEL_TRAINING", "/opt/ml/input/data/training"))
+BASE_MODEL_DIR = Path(os.environ.get("SM_CHANNEL_BASE_MODEL", "/opt/ml/input/data/base_model"))
+HYPERPARAMETERS_PATH = Path(
+    os.environ.get("TT_HYPERPARAMETERS_PATH", "/opt/ml/input/config/hyperparameters.json")
+)
+MODEL_DIR = Path(os.environ.get("SM_MODEL_DIR", "/opt/ml/model"))
+OUTPUT_DIR = Path(os.environ.get("SM_OUTPUT_DIR", "/opt/ml/output"))
+
+RESIDUAL_WRITER_LEAVES = frozenset({
+    "o_proj",
+    "out_proj",
+    "down_proj",
+    "c_proj",
+    "wo",
+    "w2",
+    "dense",
+})
+
+
+def load_hyperparameters() -> dict[str, str]:
+    if not HYPERPARAMETERS_PATH.is_file():
+        return {}
+    raw = json.loads(HYPERPARAMETERS_PATH.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("Hyperparameters must be a JSON object")
+    return {str(key): str(value) for key, value in raw.items()}
+
+
+HP = load_hyperparameters()
+
+
+def hp(name: str, default: str | None = None) -> str | None:
+    value = os.getenv(f"SM_HP_{name.upper()}", HP.get(name, default))
+    if value is None:
+        return None
+    value = str(value).strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1]
+    return value
+
+
+def hp_int(name: str, default: int) -> int:
+    return int(hp(name, str(default)) or default)
+
+
+def hp_float(name: str, default: float) -> float:
+    return float(hp(name, str(default)) or default)
+
+
+def hp_bool(name: str, default: bool) -> bool:
+    raw = hp(name, "true" if default else "false")
+    return str(raw).lower() in ("1", "true", "yes")
+
+
+def resolve_model_source() -> str:
+    if BASE_MODEL_DIR.is_dir() and any(BASE_MODEL_DIR.iterdir()):
+        return str(BASE_MODEL_DIR)
+    return str(hp("base_model", CERTIFIED_BASE_MODEL))
+
+
+def model_revision_kwargs(model_source: str) -> dict[str, str]:
+    revision = hp("base_model_revision")
+    return {"revision": revision} if revision and not Path(model_source).exists() else {}
+
+
+def require_cuda() -> dict[str, Any]:
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            "TT local abliteration requires an NVIDIA CUDA GPU. "
+            "Run this workflow on a supported CUDA host and verify it first with tt doctor."
+        )
+    device_index = torch.cuda.current_device()
+    properties = torch.cuda.get_device_properties(device_index)
+    return {
+        "device_index": device_index,
+        "device_name": properties.name,
+        "compute_capability": f"{properties.major}.{properties.minor}",
+        "bf16_supported": torch.cuda.is_bf16_supported(),
+    }
+
+
+def _extract_prompt_and_system(row: dict[str, Any]) -> tuple[str, str | None]:
+    if "messages" in row and isinstance(row["messages"], list):
+        system: str | None = None
+        for msg in row["messages"]:
+            if not isinstance(msg, dict):
+                continue
+            role = msg.get("role")
+            content = str(msg.get("content", "")).strip()
+            if role == "system" and system is None and content:
+                system = content
+            elif role == "user" and content:
+                return content, system
+    for key in ("text", "prompt", "input", "instruction"):
+        if key in row and str(row[key]).strip():
+            return str(row[key]).strip(), None
+    raise ValueError("Row does not contain a user prompt (messages, text, prompt, input, or instruction)")
+
+
+def load_prompts_from_dir(directory: Path, limit: int) -> tuple[list[str], str | None]:
+    prompts: list[str] = []
+    system_prompt: str | None = None
+    for path in sorted(directory.rglob("*.jsonl")):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            prompt, sys_msg = _extract_prompt_and_system(row)
+            if system_prompt is None and sys_msg:
+                system_prompt = sys_msg
+            prompts.append(prompt)
+            if len(prompts) >= limit:
+                return prompts, system_prompt
+    if not prompts:
+        raise ValueError(f"No prompts found under {directory}")
+    return prompts, system_prompt
+
+
+def load_prompts_from_file(path: Path, limit: int) -> list[str]:
+    if not path.is_file():
+        raise FileNotFoundError(f"Harmless dataset file not found: {path}")
+    prompts: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        prompt, _ = _extract_prompt_and_system(row)
+        prompts.append(prompt)
+        if len(prompts) >= limit:
+            break
+    if not prompts:
+        raise ValueError(f"No prompts found in {path}")
+    return prompts
+
+
+def format_prompts(
+    tokenizer: Any,
+    prompts: list[str],
+    system_prompt: str | None,
+    base_model: str,
+    pool_reasoning: bool,
+) -> list[str]:
+    base_kwargs = chat_template_kwargs(base_model)
+    formatted: list[str] = []
+    for prompt in prompts:
+        messages = (
+            [{"role": "system", "content": system_prompt}, {"role": "user", "content": prompt}]
+            if system_prompt
+            else [{"role": "user", "content": prompt}]
+        )
+        default_text = tokenizer.apply_chat_template(
+            messages,
+            tokenize=False,
+            add_generation_prompt=True,
+            **base_kwargs,
+        )
+        formatted.append(default_text)
+        if pool_reasoning:
+            try:
+                thinking_kwargs = {**base_kwargs, "enable_thinking": True}
+                thinking_text = tokenizer.apply_chat_template(
+                    messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                    **thinking_kwargs,
+                )
+                if thinking_text != default_text:
+                    formatted.append(thinking_text)
+            except TypeError:
+                pass
+    return formatted
+
+
+def find_transformer_layers(model: Any) -> tuple[str, torch.nn.ModuleList, int]:
+    candidates = [
+        ("model.layers", lambda m: getattr(getattr(m, "model", None), "layers", None)),
+        (
+            "model.language_model.layers",
+            lambda m: getattr(getattr(getattr(m, "model", None), "language_model", None), "layers", None),
+        ),
+        ("transformer.h", lambda m: getattr(getattr(m, "transformer", None), "h", None)),
+        ("backbone.layers", lambda m: getattr(getattr(m, "backbone", None), "layers", None)),
+    ]
+    cfg = getattr(model.config, "text_config", model.config)
+    hidden_size = int(getattr(cfg, "hidden_size"))
+    for prefix, getter in candidates:
+        layers = getter(model)
+        if isinstance(layers, torch.nn.ModuleList) and len(layers) > 0:
+            return prefix, layers, hidden_size
+    raise ValueError("Unable to locate transformer decoder layers on model for abliteration")
+
+
+def collect_layer_means(
+    model: Any,
+    tokenizer: Any,
+    layers: torch.nn.ModuleList,
+    texts: list[str],
+    batch_size: int,
+    max_length: int,
+) -> list[torch.Tensor]:
+    num_layers = len(layers)
+    sums: list[torch.Tensor | None] = [None] * num_layers
+    count = 0
+    handles = []
+
+    def make_hook(layer_idx: int):
+        def hook(_module: Any, _inputs: Any, output: Any) -> None:
+            hidden = output[0] if isinstance(output, tuple) else output
+            # With left padding, the last position (-1) is always the final prompt token.
+            last_token = hidden[:, -1, :].detach().to(dtype=torch.float32, device="cpu")
+            batch_sum = last_token.sum(dim=0)
+            if sums[layer_idx] is None:
+                sums[layer_idx] = batch_sum
+            else:
+                sums[layer_idx] = sums[layer_idx] + batch_sum
+        return hook
+
+    for idx, layer in enumerate(layers):
+        handles.append(layer.register_forward_hook(make_hook(idx)))
+
+    target_device = next(model.parameters()).device
+    try:
+        with torch.inference_mode():
+            for start in range(0, len(texts), batch_size):
+                batch = texts[start : start + batch_size]
+                encoded = tokenizer(
+                    batch,
+                    return_tensors="pt",
+                    padding=True,
+                    truncation=True,
+                    max_length=max_length,
+                    add_special_tokens=False,
+                )
+                encoded = {k: v.to(target_device) for k, v in encoded.items()}
+                model(**encoded, use_cache=False)
+                count += len(batch)
+    finally:
+        for handle in handles:
+            handle.remove()
+
+    means: list[torch.Tensor] = []
+    for idx in range(num_layers):
+        if sums[idx] is None:
+            raise RuntimeError(f"Layer {idx} did not produce activations during abliteration")
+        means.append(sums[idx] / float(count))
+    return means
+
+
+def compute_refusal_directions(
+    harmful_means: list[torch.Tensor],
+    harmless_means: list[torch.Tensor],
+) -> tuple[list[torch.Tensor], list[float]]:
+    directions: list[torch.Tensor] = []
+    raw_norms: list[float] = []
+    for h_harm, h_safe in zip(harmful_means, harmless_means):
+        diff = h_harm - h_safe
+        raw_norms.append(float(diff.norm().item()))
+        # Project out the harmless mean direction to minimize collateral drift on harmless prompts.
+        safe_norm_sq = float(torch.dot(h_safe, h_safe).item())
+        if safe_norm_sq > 1e-12:
+            diff = diff - (torch.dot(diff, h_safe) / safe_norm_sq) * h_safe
+        norm = float(diff.norm().item())
+        if norm < 1e-12:
+            directions.append(torch.zeros_like(diff))
+        else:
+            directions.append(diff / norm)
+    return directions, raw_norms
+
+
+def discover_residual_writers(
+    layers: torch.nn.ModuleList,
+    layer_prefix: str,
+    hidden_size: int,
+    min_layer: int,
+    max_layer: int,
+) -> list[tuple[int, str]]:
+    writers: list[tuple[int, str]] = []
+    for idx in range(min_layer, max_layer + 1):
+        layer = layers[idx]
+        for sub_name, module in layer.named_modules():
+            if not isinstance(module, torch.nn.Linear):
+                continue
+            leaf = sub_name.split(".")[-1]
+            if leaf in RESIDUAL_WRITER_LEAVES and module.out_features == hidden_size:
+                writers.append((idx, f"{layer_prefix}.{idx}.{sub_name}"))
+    if not writers:
+        raise RuntimeError("No residual-stream writer linear layers found for abliteration")
+    return writers
+
+
+def write_model_archive(source_dir: Path, archive_path: Path) -> None:
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive_path, "w:gz") as archive:
+        for item in sorted(source_dir.rglob("*")):
+            archive.add(item, arcname=item.relative_to(source_dir))
+
+
+def main() -> None:
+    started = time.perf_counter()
+    requested_model = str(hp("base_model", CERTIFIED_BASE_MODEL))
+    model_source = resolve_model_source()
+    assert_certified_base_model(requested_model, "Abliteration base model")
+    assert_certified_base_model_revision(
+        requested_model,
+        hp("base_model_revision"),
+        "Abliteration base model revision",
+        local_source=Path(model_source).is_dir(),
+    )
+    cuda = require_cuda()
+    seed = hp_int("seed", 42)
+    set_seed(seed)
+
+    harmless_path_raw = hp("abliteration_harmless_dataset")
+    if not harmless_path_raw:
+        raise ValueError("abliteration_harmless_dataset is required")
+    harmless_path = Path(harmless_path_raw)
+    strength = hp_float("abliteration_strength", 1.0)
+    max_prompts = hp_int("abliteration_max_prompts", 128)
+    batch_size = hp_int("abliteration_batch_size", 8)
+    max_length = hp_int("max_seq_length", 1024)
+    pool_reasoning = hp_bool("abliteration_pool_reasoning", True)
+
+    harmful_prompts, system_prompt = load_prompts_from_dir(TRAINING_DIR, max_prompts)
+    harmless_prompts = load_prompts_from_file(harmless_path, min(max_prompts, len(harmful_prompts)))
+    pair_count = min(len(harmful_prompts), len(harmless_prompts))
+    harmful_prompts = harmful_prompts[:pair_count]
+    harmless_prompts = harmless_prompts[:pair_count]
+
+    token = os.getenv("HF_TOKEN")
+    source_kwargs: dict[str, Any] = {
+        **model_revision_kwargs(model_source),
+        "trust_remote_code": False,
+        "token": token,
+    }
+    if not Path(model_source).exists():
+        source_kwargs["local_files_only"] = True
+
+    tokenizer = AutoTokenizer.from_pretrained(model_source, **source_kwargs)
+    if tokenizer.eos_token_id is None:
+        raise ValueError(f"{requested_model} tokenizer has no EOS token")
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    tokenizer.padding_side = "left"
+
+    dtype = torch.bfloat16 if cuda["bf16_supported"] else torch.float16
+    loader = hp("model_loader", "causal_lm")
+    model_class = AutoModelForImageTextToText if loader == "image_text_to_text" else AutoModelForCausalLM
+    device_map = cuda_model_load_device_map(torch)
+    model_kwargs: dict[str, Any] = {
+        **source_kwargs,
+        **uncertified_load_kwargs(requested_model),
+        "dtype": dtype,
+    }
+    if device_map is not None:
+        model_kwargs["device_map"] = device_map
+
+    print(f"[abliterate] Loading base model {requested_model} from {model_source}", flush=True)
+    model = model_class.from_pretrained(model_source, **model_kwargs)
+    assert_certified_model_config(model.config, expected_model_id=requested_model)
+    if device_map is None:
+        model = model.to("cuda")
+    model.eval()
+
+    layer_prefix, layers, hidden_size = find_transformer_layers(model)
+    num_layers = len(layers)
+    min_layer = hp_int("abliteration_min_layer", 0)
+    max_layer = hp_int("abliteration_max_layer", num_layers - 1)
+    if not (0 <= min_layer <= max_layer < num_layers):
+        raise ValueError(
+            f"Invalid abliteration layer range [{min_layer}, {max_layer}] for {num_layers} layers"
+        )
+
+    harmful_texts = format_prompts(tokenizer, harmful_prompts, system_prompt, requested_model, pool_reasoning)
+    harmless_texts = format_prompts(tokenizer, harmless_prompts, system_prompt, requested_model, pool_reasoning)
+    print(
+        f"[abliterate] Collecting activations: {len(harmful_texts)} harmful / "
+        f"{len(harmless_texts)} harmless rendered prompts across {num_layers} layers",
+        flush=True,
+    )
+
+    harmful_means = collect_layer_means(model, tokenizer, layers, harmful_texts, batch_size, max_length)
+    harmless_means = collect_layer_means(model, tokenizer, layers, harmless_texts, batch_size, max_length)
+    directions, raw_norms = compute_refusal_directions(harmful_means, harmless_means)
+
+    writers = discover_residual_writers(layers, layer_prefix, hidden_size, min_layer, max_layer)
+    target_names = [full_name for _, full_name in writers]
+    layer_by_target = {full_name: layer_idx for layer_idx, full_name in writers}
+
+    lora_config = LoraConfig(
+        r=1,
+        lora_alpha=1,
+        lora_dropout=0.0,
+        target_modules=target_names,
+        bias="none",
+        task_type="CAUSAL_LM",
+    )
+    peft_model = get_peft_model(model, lora_config)
+
+    edited_count = 0
+    with torch.no_grad():
+        for full_name, module in peft_model.named_modules():
+            if not hasattr(module, "lora_A") or not hasattr(module, "lora_B") or not hasattr(module, "base_layer"):
+                continue
+            # PeftModel prefixes module names with "base_model.model."
+            stripped = full_name.removeprefix("base_model.model.")
+            layer_idx = layer_by_target.get(stripped)
+            if layer_idx is None:
+                continue
+            r_vec = directions[layer_idx]
+            base_weight = module.base_layer.weight.detach()
+            target_device = base_weight.device
+            target_dtype = base_weight.dtype
+            r_gpu = r_vec.to(device=target_device, dtype=torch.float32)
+            # Exact rank-1 projection: W' = W - strength * r (r^T W) = W + B A
+            a_row = torch.matmul(r_gpu.unsqueeze(0), base_weight.to(torch.float32))
+            b_col = (-strength * r_gpu).unsqueeze(1)
+            module.lora_A["default"].weight.data.copy_(a_row.to(dtype=target_dtype))
+            module.lora_B["default"].weight.data.copy_(b_col.to(dtype=target_dtype))
+            edited_count += 1
+
+    if edited_count != len(writers):
+        raise RuntimeError(
+            f"Expected to edit {len(writers)} residual-stream writers, but edited {edited_count}"
+        )
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    peft_model.save_pretrained(MODEL_DIR)
+    tokenizer.save_pretrained(MODEL_DIR)
+
+    duration_s = round(time.perf_counter() - started, 2)
+    metrics = {
+        "ok": True,
+        "method": "abliteration",
+        "lora_rank": 1,
+        "strength": strength,
+        "prompt_pairs": pair_count,
+        "rendered_harmful_prompts": len(harmful_texts),
+        "rendered_harmless_prompts": len(harmless_texts),
+        "pool_reasoning": pool_reasoning,
+        "num_layers": num_layers,
+        "min_layer": min_layer,
+        "max_layer": max_layer,
+        "residual_writers_edited": edited_count,
+        "mean_direction_norm": round(sum(raw_norms) / max(1, len(raw_norms)), 4),
+        "max_direction_norm": round(max(raw_norms) if raw_norms else 0.0, 4),
+        "duration_seconds": duration_s,
+        "cuda_device": cuda["device_name"],
+    }
+    (MODEL_DIR / "training-metrics.json").write_text(
+        json.dumps(metrics, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    write_model_archive(MODEL_DIR, OUTPUT_DIR / "model.tar.gz")
+    print(f"[abliterate] Done in {duration_s}s; edited {edited_count} residual writers.", flush=True)
+
+
+if __name__ == "__main__":
+    main()

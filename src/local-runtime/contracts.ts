@@ -207,8 +207,36 @@ export function adapterRlError(
   if (rows.some(row => !valid(row.output))) return "Adapter RL requires targets compatible with " + rl.reward + ".";
 }
 
+export const adapterAbliterationSchema = z.object({
+  harmless_dataset: z.string().min(1),
+  strength: z.number().positive().max(3).default(1.0),
+  max_prompts: z.number().int().min(4).max(4096).default(128),
+  batch_size: z.number().int().min(1).max(128).default(8),
+  pool_reasoning: z.boolean().default(true),
+  min_layer: z.number().int().min(0).optional(),
+  max_layer: z.number().int().min(0).optional(),
+}).strict();
+export type AdapterAbliteration = z.infer<typeof adapterAbliterationSchema>;
+
+export function adapterAbliterationError(
+  { abliteration, rl }: { abliteration?: AdapterAbliteration; rl?: AdapterRl },
+  remote: boolean,
+): string | undefined {
+  if (!abliteration) return;
+  if (remote) return "Adapter abliteration supports local CUDA only.";
+  if (rl) return "Adapter abliteration cannot be combined with hyperparameters.rl in the same run.";
+  if (
+    abliteration.min_layer !== undefined
+    && abliteration.max_layer !== undefined
+    && abliteration.min_layer > abliteration.max_layer
+  ) {
+    return "abliteration.min_layer must be less than or equal to abliteration.max_layer.";
+  }
+}
+
 export const fineTuneHyperparametersSchema = z.object({
   rl: adapterRlSchema.optional(),
+  abliteration: adapterAbliterationSchema.optional(),
   n_epochs: z.number().int().min(1).max(20).default(1),
   seed: z.number().int().min(0).max(4294967295).optional(),
   learning_rate: z.number().positive().optional(),
@@ -266,7 +294,7 @@ export const evalExampleResultSchema = z.object({
   score: z.number().min(0).max(1),
   reasoning: z.string().nullable(),
   latency_ms: z.number().int().nonnegative(),
-  scored_by: z.enum(["exact_match", "json_fields", "heuristic"]).optional(),
+  scored_by: z.enum(["exact_match", "json_fields", "non_refusal", "heuristic"]).optional(),
 }).strict();
 
 export const jsonFieldMetricsSchema = z.object({
@@ -310,9 +338,9 @@ export const evalReportSchema = z.object({
   cache_key: z.string().optional(),
   results: z.array(evalExampleResultSchema),
   artifact_uri: z.string(),
-  scoring_method: z.enum(["heuristic", "exact_match", "json_fields"]),
+  scoring_method: z.enum(["heuristic", "exact_match", "json_fields", "non_refusal"]),
   inference_provider: z.enum(["none", "transformers"]).optional(),
-  scoring_mode: z.enum(["exact_match", "json_fields"]).optional(),
+  scoring_mode: z.enum(["exact_match", "json_fields", "non_refusal"]).optional(),
   json_field_metrics: jsonFieldMetricsSchema.optional(),
   generation_config: z.record(z.string(), z.unknown()).optional(),
   log_uri: z.string().optional(),
@@ -474,7 +502,7 @@ const inferenceConfigSchema = z.object({
 }).strict();
 
 const scoringConfigSchema = z.object({
-  mode: z.enum(["exact_match", "json_fields"]).default("exact_match"),
+  mode: z.enum(["exact_match", "json_fields", "non_refusal"]).default("exact_match"),
   fields: z.array(z.string().min(1)).optional(),
 }).strict();
 
@@ -495,6 +523,7 @@ const evaluationConfigSchema = z.object({
   generalRegression: z.object({
     dataset: z.string().min(1),
     systemPrompt: z.string().optional(),
+    scoring: scoringConfigSchema.optional(),
     maxScoreDrop: z.number().min(0).max(1).default(0.03),
     maxPassRateDrop: z.number().min(0).max(1).default(0.05),
   }).strict().optional(),
