@@ -104,6 +104,27 @@ class FoundationModelTests(unittest.TestCase):
         logits = model(torch.zeros(2, 8, dtype=torch.long))
         self.assertEqual(tuple(logits.shape), (2, 8, 128))
 
+    def test_suffix_projection_matches_full_logits_and_gradients(self) -> None:
+        model = FoundationGPT(model_config_from_depth(1, vocab_size=16, sequence_length=8))
+        tokens = torch.tensor([[1, 2, 3, 4], [4, 3, 2, 1]])
+        positions = []
+        model.lm_head.register_forward_pre_hook(lambda _, args: positions.append(args[0].size(1)))
+        full = model(tokens)
+        suffix = model(tokens, logits_to_keep=2)
+        self.assertEqual(positions, [4, 2])
+        torch.testing.assert_close(suffix, full[:, -2:])
+        torch.testing.assert_close(torch.autograd.grad(suffix.sum(), model.parameters()),
+                                   torch.autograd.grad(full[:, -2:].sum(), model.parameters()))
+
+    def test_generation_projects_one_position_per_step(self) -> None:
+        model = FoundationGPT(model_config_from_depth(1, vocab_size=16, sequence_length=4))
+        prompt = torch.tensor([[1, 2, 3, 4]])
+        positions = []
+        model.lm_head.register_forward_pre_hook(lambda _, args: positions.append(args[0].size(1)))
+        generate(model, prompt, max_new_tokens=2)
+        rl.sample_rollout(model, prompt, max_new_tokens=2)
+        self.assertEqual(positions, [1, 1, 1, 1])
+
     def test_generation_stops_when_every_row_emits_the_stop_token(self) -> None:
         class FakeModel:
             config = {"sequence_length": 256}
@@ -114,8 +135,8 @@ class FoundationModelTests(unittest.TestCase):
             def eval(self) -> None:
                 return None
 
-            def __call__(self, tokens: torch.Tensor) -> torch.Tensor:
-                logits = torch.zeros(tokens.size(0), tokens.size(1), 8)
+            def __call__(self, tokens: torch.Tensor, *, logits_to_keep: int) -> torch.Tensor:
+                logits = torch.zeros(tokens.size(0), logits_to_keep, 8)
                 next_id = 7 if self.calls == 0 else 5
                 logits[:, -1, next_id] = 1
                 self.calls += 1
@@ -145,8 +166,8 @@ class FoundationEvaluationTests(unittest.TestCase):
             def eval(self) -> None:
                 return None
 
-            def __call__(self, tokens: torch.Tensor) -> torch.Tensor:
-                logits = torch.zeros(tokens.size(0), tokens.size(1), 8)
+            def __call__(self, tokens: torch.Tensor, *, logits_to_keep: int) -> torch.Tensor:
+                logits = torch.zeros(tokens.size(0), logits_to_keep, 8)
                 logits[:, -1, 0] = 1
                 return logits
 
@@ -200,8 +221,8 @@ class FoundationEvaluationTests(unittest.TestCase):
             def eval(self) -> None:
                 return None
 
-            def __call__(self, tokens: torch.Tensor) -> torch.Tensor:
-                logits = torch.zeros(tokens.size(0), tokens.size(1), 8)
+            def __call__(self, tokens: torch.Tensor, *, logits_to_keep: int) -> torch.Tensor:
+                logits = torch.zeros(tokens.size(0), logits_to_keep, 8)
                 next_id = 7 if self.calls == 0 else 5
                 logits[:, -1, next_id] = 1
                 self.calls += 1

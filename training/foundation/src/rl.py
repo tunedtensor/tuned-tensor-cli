@@ -47,7 +47,7 @@ def sample_rollout(
     tokens = prompt
     limit = int(model.config["sequence_length"])
     for _ in range(max_new_tokens):
-        logits = model(tokens[:, -limit:])[:, -1, :] / temperature
+        logits = model(tokens[:, -limit:], logits_to_keep=1)[:, -1, :] / temperature
         probabilities = torch.softmax(logits, dim=-1)
         next_token = torch.multinomial(probabilities, num_samples=1, generator=generator)
         tokens = torch.cat([tokens, next_token], dim=1)
@@ -98,12 +98,11 @@ def main(argv: list[str] | None = None) -> None:
         text = tokenizer.decode(completion_ids).split(END)[0]
         reward = numeric_reward(text, example["output"])
         model.train()
-        logits = model(sampled[:, :-1])
         completion = sampled[:, len(prompt_ids):]
         if completion.size(1) == 0:
             last_reward = reward
             continue
-        step_logits = logits[:, len(prompt_ids) - 1: len(prompt_ids) - 1 + completion.size(1)]
+        step_logits = model(sampled[:, :-1], logits_to_keep=completion.size(1))
         log_probs = F.log_softmax(step_logits, dim=-1)
         token_log_probs = log_probs.gather(-1, completion.unsqueeze(-1)).squeeze(-1)
         loss = policy_gradient_loss(token_log_probs, reward)

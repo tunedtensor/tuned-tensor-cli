@@ -92,7 +92,10 @@ def prepare_serving_adapter(adapter_path: str, temp_dir: Path) -> str:
     return str(destination)
 
 
-def build_vllm_args(model_source: str, adapter_path: str | None, temp_dir: Path) -> list[str]:
+def build_vllm_args(
+    model_source: str, adapter_path: str | None, temp_dir: Path,
+    *, device_capability: tuple[int, int] | None = None,
+) -> list[str]:
     args = [
         "serve", model_source,
         "--served-model-name", os.environ["TT_MODEL_NAME"],
@@ -110,6 +113,10 @@ def build_vllm_args(model_source: str, adapter_path: str | None, temp_dir: Path)
         "--language-model-only",
         "--no-enable-log-requests", "--no-enable-log-outputs",
     ]
+    # The 0.35.0 FlashAttention 2 wheel fails to JIT on GB10 with the CUDA
+    # 13.0 driver. Keep upstream backend selection on other GPUs.
+    if device_capability == (12, 1):
+        args += ["--attention-backend", "TRITON_ATTN"]
     if os.environ.get("TT_API_KEY"):
         args += ["--middleware", "serve.BearerAuthMiddleware"]
     if not is_certified_base_model(os.environ.get("TT_BASE_MODEL", "")):
@@ -201,7 +208,9 @@ def run_server() -> None:
         else:
             model_source = prepare_model_source()
             adapter = resolve_adapter_path(os.environ.get("TT_MODEL_ARTIFACT"), Path(temp))
-        args = build_vllm_args(model_source, adapter, Path(temp))
+        from vllm.platforms import current_platform
+        args = build_vllm_args(model_source, adapter, Path(temp),
+                               device_capability=current_platform.get_device_capability())
         pin_native_content_format(args, model_source)
         from vllm.entrypoints.cli.main import main
         previous = sys.argv

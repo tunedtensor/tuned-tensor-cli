@@ -90,7 +90,8 @@ class FoundationGPT(nn.Module):
         self.lm_head = nn.Linear(width, config["vocab_size"], bias=False)
         self.lm_head.weight = self.tok_emb.weight
 
-    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+    def forward(self, input_ids: torch.Tensor, logits_to_keep: int | None = None) -> torch.Tensor:
+        """Project only the requested suffix, or every position by default."""
         _batch, steps = input_ids.shape
         if steps > self.config["sequence_length"]:
             raise ValueError("sequence exceeds model sequence_length")
@@ -98,6 +99,8 @@ class FoundationGPT(nn.Module):
         x = self.tok_emb(input_ids) + self.pos_emb(positions)
         for block in self.blocks:
             x = block(x)
+        if logits_to_keep is not None and logits_to_keep > 0:
+            x = x[:, -logits_to_keep:]
         return self.lm_head(self.ln_f(x))
 
 
@@ -113,7 +116,7 @@ def generate(
     limit = model.config["sequence_length"]
     finished = torch.zeros(tokens.size(0), dtype=torch.bool, device=tokens.device)
     for _ in range(max_new_tokens):
-        logits = model(tokens[:, -limit:])
+        logits = model(tokens[:, -limit:], logits_to_keep=1)
         next_token = logits[:, -1, :].argmax(dim=-1, keepdim=True)
         if stop_token_id is not None:
             next_token = torch.where(
