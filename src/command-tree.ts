@@ -7,6 +7,7 @@ import { registerSpecCommands } from "./commands/spec.js";
 import { registerLocalCommands } from "./commands/local.js";
 import { registerAgentCommands } from "./commands/agent.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
+import { registerBenchmarkCommand } from "./commands/benchmark.js";
 import { registerUpgradeCommand } from "./commands/upgrade.js";
 import {
   discoverShellContext,
@@ -95,6 +96,7 @@ export function registerCommandTree(program: Command, version: string, runtime: 
     .action((path: string[]) => describe(path.join(" ")));
   registerSpecCommands(program, cwd);
   registerPipelineCommands(program);
+  registerBenchmarkCommand(program, cwd);
   registerUpgradeCommand(program, {
     version,
     entrypoint: runtime.argv?.[1] ?? process.argv[1],

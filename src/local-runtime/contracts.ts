@@ -457,6 +457,29 @@ export const runProvenanceSchema = z.object({
   source_fingerprint: z.string(),
 }).strict();
 
+export const benchmarkScoreSchema = z.object({
+  correct: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  accuracy_pct: z.number(),
+}).strict();
+
+export const benchmarkSuiteEntrySchema = z.object({
+  base: benchmarkScoreSchema.optional(),
+  adapter: benchmarkScoreSchema.optional(),
+  delta_pct: z.number().optional(),
+}).strict();
+
+export const benchmarkReportSchema = z.object({
+  model: z.string().min(1),
+  revision: z.string().nullable().optional(),
+  adapter: z.string().nullable().optional(),
+  seed: z.number().int(),
+  suites: z.record(z.string(), benchmarkSuiteEntrySchema),
+  duration_seconds: z.number().nonnegative(),
+  cuda_device: z.string().optional(),
+}).strict();
+export type BenchmarkReport = z.infer<typeof benchmarkReportSchema>;
+
 export const runReportSchema = z.object({
   run_id: z.string().uuid(),
   behavior_spec_id: z.string().uuid(),
@@ -488,6 +511,7 @@ export const runReportSchema = z.object({
     passed: z.boolean(),
     failures: z.array(z.string()),
   }).strict().optional(),
+  benchmarks: benchmarkReportSchema.optional(),
   training: trainingReportSchema,
   provenance: runProvenanceSchema.optional(),
   artifact_uris: z.object({
@@ -532,7 +556,7 @@ const scoringConfigSchema = z.object({
   fields: z.array(z.string().min(1)).optional(),
 }).strict();
 
-const evaluationConfigSchema = z.object({
+export const evaluationConfigSchema = z.object({
   inference: inferenceConfigSchema.default({
     batchSize: 4,
     maxNewTokens: 256,
@@ -552,6 +576,13 @@ const evaluationConfigSchema = z.object({
     scoring: scoringConfigSchema.optional(),
     maxScoreDrop: z.number().min(0).max(1).default(0.03),
     maxPassRateDrop: z.number().min(0).max(1).default(0.05),
+  }).strict().optional(),
+  benchmarks: z.object({
+    suites: z.array(z.string().min(1)).min(1),
+    benchmarksDir: z.string().min(1).optional(),
+    maxExamples: z.number().int().min(1).optional(),
+    batchSize: z.number().int().min(1).max(64).default(16),
+    seed: z.number().int().min(0).default(42),
   }).strict().optional(),
 }).strict();
 
