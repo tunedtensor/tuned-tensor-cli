@@ -100,9 +100,11 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
   if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
   const ab = plan.adapter_abliteration;
   if (ab) {
-    const layers = ab.min_layer !== undefined || ab.max_layer !== undefined
-      ? `layers ${ab.min_layer ?? 0}-${ab.max_layer ?? "end"}`
-      : "all layers";
+    const layers = ab.auto_layers
+      ? "auto layers"
+      : ab.min_layer !== undefined || ab.max_layer !== undefined
+        ? `layers ${ab.min_layer ?? 0}-${ab.max_layer ?? "end"}`
+        : "all layers";
     console.log(`Abliteration: rank-1 LoRA (strength ${ab.strength}, ${layers}, up to ${ab.max_prompts} prompt pairs).`);
   }
   for (const step of plan.steps) {

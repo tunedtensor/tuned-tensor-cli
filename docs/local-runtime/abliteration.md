@@ -63,7 +63,13 @@ tt runs audit <run-id>
   in $W' = W - \alpha \, r_\ell (r_\ell^\top W)$. Values around `0.85` often
   suppress refusals completely while minimizing collateral drift on capability
   benchmarks.
-* `min_layer` / `max_layer` (optional): restrict abliteration to a middle-to-late
+* `auto_layers` (default `false`): automatically selects the high-separation
+  middle-to-late layer band from the measured per-layer refusal profile (skipping
+  low-separation early recall layers and final output calibration layers). Cannot
+  be combined with explicit `min_layer` or `max_layer`. The full per-layer
+  separation profile is always recorded in `training-metrics.json` under
+  `layer_profile`.
+* `min_layer` / `max_layer` (optional): restrict abliteration to an explicit
   layer band where refusal is concentrated, leaving early knowledge layers and
   final output calibration layers untouched.
 * `max_prompts` (default `128`, range `4–4096`): maximum harmful/harmless prompt

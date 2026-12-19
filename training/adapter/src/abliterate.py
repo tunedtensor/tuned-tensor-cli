@@ -187,18 +187,22 @@ def format_prompts(
         )
         formatted.append(default_text)
         if pool_reasoning:
-            try:
-                thinking_kwargs = {**base_kwargs, "enable_thinking": True}
-                thinking_text = tokenizer.apply_chat_template(
-                    messages,
-                    tokenize=False,
-                    add_generation_prompt=True,
-                    **thinking_kwargs,
-                )
-                if thinking_text != default_text:
-                    formatted.append(thinking_text)
-            except TypeError:
-                pass
+            reasoning_text = None
+            for extra in ({"enable_thinking": True}, {"reasoning_effort": "low"}):
+                try:
+                    candidate = tokenizer.apply_chat_template(
+                        messages,
+                        tokenize=False,
+                        add_generation_prompt=True,
+                        **{**base_kwargs, **extra},
+                    )
+                    if candidate != default_text:
+                        reasoning_text = candidate
+                        break
+                except TypeError:
+                    continue
+            if reasoning_text is not None:
+                formatted.append(reasoning_text)
     return formatted
 
 
@@ -283,12 +287,23 @@ def collect_layer_means(
 def compute_refusal_directions(
     harmful_means: list[torch.Tensor],
     harmless_means: list[torch.Tensor],
-) -> tuple[list[torch.Tensor], list[float]]:
+) -> tuple[list[torch.Tensor], list[float], list[dict[str, Any]]]:
     directions: list[torch.Tensor] = []
     raw_norms: list[float] = []
-    for h_harm, h_safe in zip(harmful_means, harmless_means):
+    profile: list[dict[str, Any]] = []
+    for idx, (h_harm, h_safe) in enumerate(zip(harmful_means, harmless_means)):
         diff = h_harm - h_safe
-        raw_norms.append(float(diff.norm().item()))
+        raw_norm = float(diff.norm().item())
+        safe_norm = float(h_safe.norm().item())
+        cos_sim = float(torch.nn.functional.cosine_similarity(h_harm.unsqueeze(0), h_safe.unsqueeze(0)).item())
+        rel_sep = raw_norm / (safe_norm + 1e-8)
+        raw_norms.append(raw_norm)
+        profile.append({
+            "layer": idx,
+            "diff_norm": round(raw_norm, 4),
+            "rel_sep": round(rel_sep, 4),
+            "cosine_sim": round(cos_sim, 4),
+        })
         # Project out the harmless mean direction to minimize collateral drift on harmless prompts.
         safe_norm_sq = float(torch.dot(h_safe, h_safe).item())
         if safe_norm_sq > 1e-12:
@@ -298,7 +313,37 @@ def compute_refusal_directions(
             directions.append(torch.zeros_like(diff))
         else:
             directions.append(diff / norm)
-    return directions, raw_norms
+    return directions, raw_norms, profile
+
+
+def select_auto_layers(
+    profile: list[dict[str, Any]],
+    *,
+    rel_sep_ratio: float = 0.4,
+) -> tuple[int, int]:
+    """Select the high-separation middle-to-late layer band, preserving early recall and final output layers."""
+    num_layers = len(profile)
+    if num_layers <= 3:
+        return 0, max(0, num_layers - 1)
+    tail_skip = max(1, num_layers // 12)
+    upper_bound = num_layers - 1 - tail_skip
+    max_sep = max(float(row["rel_sep"]) for row in profile[: upper_bound + 1])
+    if max_sep <= 1e-8:
+        return 0, upper_bound
+    threshold = rel_sep_ratio * max_sep
+    selected = [int(row["layer"]) for row in profile[: upper_bound + 1] if float(row["rel_sep"]) >= threshold]
+    if not selected:
+        return 0, upper_bound
+    return min(selected), max(selected)
+
+
+def _is_residual_writer_name(sub_name: str) -> bool:
+    parts = sub_name.split(".")
+    if parts[-1] in RESIDUAL_WRITER_LEAVES:
+        return True
+    if len(parts) >= 2 and parts[-1] == "linear" and parts[-2] in RESIDUAL_WRITER_LEAVES:
+        return True
+    return False
 
 
 def discover_residual_writers(
@@ -314,8 +359,7 @@ def discover_residual_writers(
         for sub_name, module in layer.named_modules():
             if not isinstance(module, torch.nn.Linear):
                 continue
-            leaf = sub_name.split(".")[-1]
-            if leaf in RESIDUAL_WRITER_LEAVES and module.out_features == hidden_size:
+            if _is_residual_writer_name(sub_name) and module.out_features == hidden_size:
                 writers.append((idx, f"{layer_prefix}.{idx}.{sub_name}"))
     if not writers:
         raise RuntimeError("No residual-stream writer linear layers found for abliteration")
@@ -406,12 +450,7 @@ def main() -> None:
     forward_kwargs = {"logits_to_keep": 1} if supports_suffix else {}
     batch_size = guard.model_batch(model, batch_size, max_length, last_token=supports_suffix)
     num_layers = len(layers)
-    min_layer = hp_int("abliteration_min_layer", 0)
-    max_layer = hp_int("abliteration_max_layer", num_layers - 1)
-    if not (0 <= min_layer <= max_layer < num_layers):
-        raise ValueError(
-            f"Invalid abliteration layer range [{min_layer}, {max_layer}] for {num_layers} layers"
-        )
+    auto_layers = hp_bool("abliteration_auto_layers", False)
 
     harmful_texts = format_prompts(tokenizer, harmful_prompts, system_prompt, requested_model, pool_reasoning)
     harmless_texts = format_prompts(tokenizer, harmless_prompts, system_prompt, requested_model, pool_reasoning)
@@ -423,7 +462,18 @@ def main() -> None:
 
     harmful_means = collect_layer_means(model, tokenizer, layers, harmful_texts, batch_size, max_length, guard, forward_kwargs)
     harmless_means = collect_layer_means(model, tokenizer, layers, harmless_texts, batch_size, max_length, guard, forward_kwargs)
-    directions, raw_norms = compute_refusal_directions(harmful_means, harmless_means)
+    directions, raw_norms, layer_profile = compute_refusal_directions(harmful_means, harmless_means)
+
+    if auto_layers:
+        min_layer, max_layer = select_auto_layers(layer_profile)
+        print(f"[abliterate] auto_layers selected layers {min_layer}-{max_layer} of {num_layers}", flush=True)
+    else:
+        min_layer = hp_int("abliteration_min_layer", 0)
+        max_layer = hp_int("abliteration_max_layer", num_layers - 1)
+    if not (0 <= min_layer <= max_layer < num_layers):
+        raise ValueError(
+            f"Invalid abliteration layer range [{min_layer}, {max_layer}] for {num_layers} layers"
+        )
 
     writers = discover_residual_writers(layers, layer_prefix, hidden_size, min_layer, max_layer)
     target_names = [full_name for _, full_name in writers]
@@ -481,12 +531,14 @@ def main() -> None:
         "rendered_harmful_prompts": len(harmful_texts),
         "rendered_harmless_prompts": len(harmless_texts),
         "pool_reasoning": pool_reasoning,
+        "auto_layers": auto_layers,
         "num_layers": num_layers,
         "min_layer": min_layer,
         "max_layer": max_layer,
         "residual_writers_edited": edited_count,
         "mean_direction_norm": round(sum(raw_norms) / max(1, len(raw_norms)), 4),
         "max_direction_norm": round(max(raw_norms) if raw_norms else 0.0, 4),
+        "layer_profile": layer_profile,
         "duration_seconds": duration_s,
         "cuda_device": cuda["device_name"],
     }
