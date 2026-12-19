@@ -238,9 +238,34 @@ export function adapterAbliterationError(
   }
 }
 
+export const adapterGameRlSchema = z.object({
+  environment: z.enum(["liars_dice"]).default("liars_dice"),
+  algorithm: z.literal("grpo").default("grpo"),
+  steps: z.number().int().min(1).max(10_000).default(36),
+  group_size: z.number().int().min(2).max(64).default(8),
+  learning_rate: z.number().positive().max(0.001).default(0.00002),
+  kl_beta: z.number().min(0).max(1).default(0.02),
+  max_new_tokens: z.number().int().min(16).max(512).default(64),
+  temperature: z.number().positive().max(2).default(0.8),
+  self_play_ratio: z.number().min(0).max(1).default(0.5),
+  eval_games: z.number().int().min(4).max(1000).default(50),
+}).strict();
+export type AdapterGameRl = z.infer<typeof adapterGameRlSchema>;
+
+export function adapterGameRlError(
+  { game_rl, rl, abliteration }: { game_rl?: AdapterGameRl; rl?: AdapterRl; abliteration?: AdapterAbliteration },
+  remote: boolean,
+): string | undefined {
+  if (!game_rl) return;
+  if (remote) return "Adapter game RL supports local CUDA only.";
+  if (rl) return "Adapter game RL cannot be combined with hyperparameters.rl in the same run.";
+  if (abliteration) return "Adapter game RL cannot be combined with hyperparameters.abliteration in the same run.";
+}
+
 export const fineTuneHyperparametersSchema = z.object({
   rl: adapterRlSchema.optional(),
   abliteration: adapterAbliterationSchema.optional(),
+  game_rl: adapterGameRlSchema.optional(),
   n_epochs: z.number().int().min(1).max(20).default(1),
   seed: z.number().int().min(0).max(4294967295).optional(),
   learning_rate: z.number().positive().optional(),

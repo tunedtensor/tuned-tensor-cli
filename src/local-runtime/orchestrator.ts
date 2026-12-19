@@ -26,6 +26,7 @@ import {
 import {
   evalReportSchema,
   adapterAbliterationError,
+  adapterGameRlError,
   adapterRlError,
   fineTuneRunRequestSchema,
   localRunnerConfigSchema,
@@ -226,7 +227,7 @@ interface StageMetadata {
 }
 
 interface AdapterTrainers {
-  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration"> | ResolvedTrainer<"adapterGameRl">;
   reinforcement?: ResolvedTrainer<"adapterRl">;
 }
 
@@ -380,6 +381,8 @@ async function validateDatasetInputs(
     if (rlError) throw new Error(rlError);
     const abError = adapterAbliterationError(request.hyperparameters, !!config.gpu);
     if (abError) throw new Error(abError);
+    const gameRlError = adapterGameRlError(request.hyperparameters, !!config.gpu);
+    if (gameRlError) throw new Error(gameRlError);
   };
   const inputIdentity = datasetInputIdentity;
   const evalSampleSeed = config.evaluation.sampleSeed
@@ -1871,7 +1874,11 @@ export async function runLocalPipeline(input: {
   }
   const trainer = pipeline.steps.some(step => step.uses === "train")
     ? await resolveTrainer(
-        input.request.hyperparameters.abliteration ? "adapterAbliteration" : "adapter",
+        input.request.hyperparameters.game_rl
+          ? "adapterGameRl"
+          : input.request.hyperparameters.abliteration
+            ? "adapterAbliteration"
+            : "adapter",
         input.trainers,
         !!input.config.gpu,
       )

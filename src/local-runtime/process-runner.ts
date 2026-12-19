@@ -22,6 +22,7 @@ type BundledPythonEntrypoint =
   | "rl.py"
   | "train.py"
   | "abliterate.py"
+  | "game_rl.py"
   | "evaluate.py"
   | "prefetch.py"
   | "prefetch_dataset.py"

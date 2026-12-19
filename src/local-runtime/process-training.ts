@@ -55,6 +55,18 @@ export function buildTrainingHyperparameters(
       ...(hyper.abliteration.min_layer !== undefined ? { abliteration_min_layer: String(hyper.abliteration.min_layer) } : {}),
       ...(hyper.abliteration.max_layer !== undefined ? { abliteration_max_layer: String(hyper.abliteration.max_layer) } : {}),
     } : {}),
+    ...(hyper.game_rl ? {
+      game_rl_environment: hyper.game_rl.environment,
+      game_rl_algorithm: hyper.game_rl.algorithm,
+      game_rl_steps: String(hyper.game_rl.steps),
+      game_rl_group_size: String(hyper.game_rl.group_size),
+      game_rl_learning_rate: String(hyper.game_rl.learning_rate),
+      game_rl_kl_beta: String(hyper.game_rl.kl_beta),
+      game_rl_max_new_tokens: String(hyper.game_rl.max_new_tokens),
+      game_rl_temperature: String(hyper.game_rl.temperature),
+      game_rl_self_play_ratio: String(hyper.game_rl.self_play_ratio),
+      game_rl_eval_games: String(hyper.game_rl.eval_games),
+    } : {}),
   };
 }
 
@@ -156,7 +168,7 @@ export function createTrainingProgressForwarder(reporter?: LocalRunReporter): (l
 }
 
 interface AdapterStage {
-  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterRl"> | ResolvedTrainer<"adapterAbliteration">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterRl"> | ResolvedTrainer<"adapterAbliteration"> | ResolvedTrainer<"adapterGameRl">;
   request: FineTuneRunRequest;
   artifacts: RunArtifacts;
   config: LocalRunnerConfig;

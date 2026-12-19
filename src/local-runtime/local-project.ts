@@ -10,6 +10,7 @@ import {
 import {
   decisionLabels,
   adapterAbliterationError,
+  adapterGameRlError,
   adapterRlError,
   fineTuneRunRequestSchema,
   isDecisionSpecFile,
@@ -458,6 +459,10 @@ export function validateBehaviorSpec(input: LocalRunInput): SpecValidation {
   }
   if (input.kind === "spec" && input.spec.hyperparameters?.abliteration) {
     const error = adapterAbliterationError(input.spec.hyperparameters, !!input.spec.runtime?.gpu);
+    if (error) errors.push(error);
+  }
+  if (input.kind === "spec" && input.spec.hyperparameters?.game_rl) {
+    const error = adapterGameRlError(input.spec.hyperparameters, !!input.spec.runtime?.gpu);
     if (error) errors.push(error);
   }
   const seen = new Set<string>();

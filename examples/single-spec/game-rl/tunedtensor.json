@@ -1,0 +1,39 @@
+{
+  "name": "Qwen3.5-2B Liar's Dice Multi-Turn RL",
+  "description": "Multi-turn GRPO self-play + Bayesian opponent RL on 2-player Liar's Dice with Qwen/Qwen3.5-2B.",
+  "base_model": "Qwen/Qwen3.5-2B",
+  "system_prompt": "Answer the user's question concisely.",
+  "guidelines": [],
+  "examples": [
+    { "input": "What is 2 + 2?", "output": "4" },
+    { "input": "What is 3 + 5?", "output": "8" }
+  ],
+  "hyperparameters": {
+    "n_epochs": 1,
+    "seed": 42,
+    "lora_rank": 16,
+    "lora_alpha": 32,
+    "game_rl": {
+      "environment": "liars_dice",
+      "algorithm": "grpo",
+      "steps": 36,
+      "group_size": 8,
+      "learning_rate": 0.00002,
+      "kl_beta": 0.02,
+      "max_new_tokens": 64,
+      "self_play_ratio": 0.5,
+      "eval_games": 50
+    }
+  },
+  "evaluation": {
+    "inference": {
+      "batchSize": 8,
+      "maxNewTokens": 16,
+      "temperature": 0,
+      "device": "cuda"
+    },
+    "scoring": {
+      "mode": "exact_match"
+    }
+  }
+}

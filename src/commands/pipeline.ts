@@ -107,6 +107,10 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
         : "all layers";
     console.log(`Abliteration: rank-1 LoRA (strength ${ab.strength}, ${layers}, up to ${ab.max_prompts} prompt pairs).`);
   }
+  const gameRl = plan.adapter_game_rl;
+  if (gameRl) {
+    console.log(`Game RL: ${gameRl.environment} (${gameRl.algorithm}, ${gameRl.steps} steps x ${gameRl.group_size} episodes, self-play ${Math.round(gameRl.self_play_ratio * 100)}%).`);
+  }
   for (const step of plan.steps) {
     console.log(`${step.id.padEnd(16)} ${step.uses.padEnd(10)} ${step.target}`);
     for (const transfer of step.transfers) console.log(`  transfer ${transfer.from}: ${transfer.from_target} -> ${transfer.to_target}`);
