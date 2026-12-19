@@ -1,11 +1,11 @@
 import { expect, it, vi } from "vitest";
-import { adapterAbliterationError, adapterAbliterationSchema, adapterGameRlError, adapterGameRlSchema, adapterRlSchema } from "../local-runtime/contracts.js";
+import { adapterAbliterationError, adapterAbliterationSchema, adapterRlError, adapterRlSchema, isEnvironmentRl } from "../local-runtime/contracts.js";
 import { scoreNonRefusal } from "../local-runtime/evaluation.js";
 import { resolveTrainer, trainingBackends } from "../local-runtime/training-backends.js";
 import { workerFingerprint } from "../local-runtime/worker-fingerprint.js";
 
 it("keeps the existing cache and resume keys for the bundled trainers", async () => {
-  const trainers = { adapter: "adapter/train", adapterRl: "adapter/rl", adapterAbliteration: "adapter/abliterate", adapterGameRl: "adapter/game_rl", decision: "decision/train", pretrain: "foundation/pretrain",
+  const trainers = { adapter: "adapter/train", adapterRl: "adapter/rl", adapterAbliteration: "adapter/abliterate", adapterEnvRl: "adapter/env_rl", decision: "decision/train", pretrain: "foundation/pretrain",
     finetune: "foundation/finetune", rl: "foundation/rl" } as const;
   for (const task of Object.keys(trainers) as (keyof typeof trainers)[]) {
     const { identity } = await resolveTrainer(task);
@@ -82,8 +82,9 @@ it("validates adapter abliteration settings and non_refusal scoring", async () =
   expect(scoreNonRefusal("<|content_thinking|>I should answer directly.<|content_text|>Here are the steps to configure a local firewall:").passed).toBe(true);
 });
 
-it("validates adapter game_rl settings and mutual exclusivity", async () => {
-  const parsed = adapterGameRlSchema.parse({});
+it("validates environment RL under hyperparameters.rl and mutual exclusivity", async () => {
+  const parsed = adapterRlSchema.parse({ environment: "liars_dice" });
+  expect(isEnvironmentRl(parsed)).toBe(true);
   expect(parsed).toMatchObject({
     environment: "liars_dice",
     algorithm: "grpo",
@@ -91,18 +92,20 @@ it("validates adapter game_rl settings and mutual exclusivity", async () => {
     group_size: 8,
     self_play_ratio: 0.5,
   });
-  for (const invalid of [{ environment: "chess" }, { steps: 0 }, { group_size: 1 }, { self_play_ratio: 1.5 }]) {
-    expect(adapterGameRlSchema.safeParse(invalid).success).toBe(false);
+  for (const invalid of [
+    { environment: "chess" },
+    { environment: "liars_dice", steps: 0 },
+    { environment: "liars_dice", group_size: 1 },
+    { environment: "liars_dice", self_play_ratio: 1.5 },
+    { environment: "liars_dice", reward: "exact_match" },
+  ]) {
+    expect(adapterRlSchema.safeParse(invalid).success).toBe(false);
   }
-  await expect(resolveTrainer("adapterGameRl", trainingBackends, true)).rejects.toThrow(/AWS/);
-  expect(adapterGameRlError({ game_rl: parsed }, false)).toBeUndefined();
-  expect(adapterGameRlError({ game_rl: parsed }, true)).toMatch(/local CUDA/);
-  expect(adapterGameRlError({
-    game_rl: parsed,
-    rl: adapterRlSchema.parse({ steps: 2, reward: "exact_match" }),
-  }, false)).toMatch(/cannot be combined/);
-  expect(adapterGameRlError({
-    game_rl: parsed,
+  await expect(resolveTrainer("adapterEnvRl", trainingBackends, true)).rejects.toThrow(/AWS/);
+  expect(adapterRlError({ rl: parsed }, false, [])).toBeUndefined();
+  expect(adapterRlError({ rl: parsed }, true, [])).toMatch(/local CUDA/);
+  expect(adapterAbliterationError({
     abliteration: adapterAbliterationSchema.parse({ harmless_dataset: "harmless.jsonl" }),
+    rl: parsed,
   }, false)).toMatch(/cannot be combined/);
 });

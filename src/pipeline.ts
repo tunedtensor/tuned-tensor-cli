@@ -1,4 +1,4 @@
-import type { AdapterAbliteration, AdapterGameRl, AdapterRl, LocalFoundationSpecFile } from "./local-runtime/contracts.js";
+import type { AdapterAbliteration, AdapterRl, LocalFoundationSpecFile } from "./local-runtime/contracts.js";
 import {
   canonicalJson,
   canonicalFoundationPipeline,
@@ -66,7 +66,6 @@ export type ResolvedPipelineStep = PipelineStep & { transfers: ResolvedTransfer[
 export interface ExecutionPlan {
   adapter_rl?: AdapterRl;
   adapter_abliteration?: AdapterAbliteration;
-  adapter_game_rl?: AdapterGameRl;
   version: 1;
   name?: string;
   steps: ResolvedPipelineStep[];
@@ -289,9 +288,6 @@ export function createRunPlan(
   }
   if (input && "request" in input && input.request.hyperparameters.abliteration && plan.steps.some(step => step.uses === "train")) {
     plan.adapter_abliteration = input.request.hyperparameters.abliteration;
-  }
-  if (input && "request" in input && input.request.hyperparameters.game_rl && plan.steps.some(step => step.uses === "train")) {
-    plan.adapter_game_rl = input.request.hyperparameters.game_rl;
   }
   if (input?.kind === "foundation-spec") assertFoundationPlanSupported(input.spec, plan);
   if (input?.kind === "decision-spec") assertDecisionPlanSupported(plan);

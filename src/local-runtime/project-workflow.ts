@@ -89,7 +89,6 @@ export function projectPlan(input: LocalRunInput | undefined, document: unknown,
   const plan = createRunPlan(input, document, selection);
   if (config.gpu && plan.adapter_rl) throw new Error("Adapter RL supports local CUDA only.");
   if (config.gpu && plan.adapter_abliteration) throw new Error("Adapter abliteration supports local CUDA only.");
-  if (config.gpu && plan.adapter_game_rl) throw new Error("Adapter game RL supports local CUDA only.");
   if (!config.gpu) return plan;
   const { provider, instanceId, region, profile } = config.gpu;
   return { ...plan, gpu: { provider, instanceId, region, profile } };

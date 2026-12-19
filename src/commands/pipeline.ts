@@ -97,7 +97,13 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
   if (plan.gpu) console.log(`GPU processes: AWS instance ${plan.gpu.instanceId}. Orchestration stays local.`);
   if (identity) console.log(`Behavior spec: ${identity.path} (sha256 ${identity.sha256})`);
   const rl = plan.adapter_rl;
-  if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
+  if (rl) {
+    if ("environment" in rl) {
+      console.log(`Environment RL: ${rl.environment} (${rl.algorithm}, ${rl.steps} steps x ${rl.group_size} episodes, self-play ${Math.round(rl.self_play_ratio * 100)}%).`);
+    } else {
+      console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
+    }
+  }
   const ab = plan.adapter_abliteration;
   if (ab) {
     const layers = ab.auto_layers
@@ -106,10 +112,6 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
         ? `layers ${ab.min_layer ?? 0}-${ab.max_layer ?? "end"}`
         : "all layers";
     console.log(`Abliteration: rank-1 LoRA (strength ${ab.strength}, ${layers}, up to ${ab.max_prompts} prompt pairs).`);
-  }
-  const gameRl = plan.adapter_game_rl;
-  if (gameRl) {
-    console.log(`Game RL: ${gameRl.environment} (${gameRl.algorithm}, ${gameRl.steps} steps x ${gameRl.group_size} episodes, self-play ${Math.round(gameRl.self_play_ratio * 100)}%).`);
   }
   for (const step of plan.steps) {
     console.log(`${step.id.padEnd(16)} ${step.uses.padEnd(10)} ${step.target}`);

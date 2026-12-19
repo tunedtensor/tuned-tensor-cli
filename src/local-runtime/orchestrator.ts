@@ -26,9 +26,9 @@ import {
 import {
   evalReportSchema,
   adapterAbliterationError,
-  adapterGameRlError,
   adapterRlError,
   fineTuneRunRequestSchema,
+  isEnvironmentRl,
   localRunnerConfigSchema,
   runProvenanceSchema,
   runReportSchema,
@@ -227,7 +227,7 @@ interface StageMetadata {
 }
 
 interface AdapterTrainers {
-  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration"> | ResolvedTrainer<"adapterGameRl">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration"> | ResolvedTrainer<"adapterEnvRl">;
   reinforcement?: ResolvedTrainer<"adapterRl">;
 }
 
@@ -381,8 +381,6 @@ async function validateDatasetInputs(
     if (rlError) throw new Error(rlError);
     const abError = adapterAbliterationError(request.hyperparameters, !!config.gpu);
     if (abError) throw new Error(abError);
-    const gameRlError = adapterGameRlError(request.hyperparameters, !!config.gpu);
-    if (gameRlError) throw new Error(gameRlError);
   };
   const inputIdentity = datasetInputIdentity;
   const evalSampleSeed = config.evaluation.sampleSeed
@@ -1872,10 +1870,11 @@ export async function runLocalPipeline(input: {
     }
     input = { ...input, request };
   }
+  const envRl = isEnvironmentRl(input.request.hyperparameters.rl);
   const trainer = pipeline.steps.some(step => step.uses === "train")
     ? await resolveTrainer(
-        input.request.hyperparameters.game_rl
-          ? "adapterGameRl"
+        envRl
+          ? "adapterEnvRl"
           : input.request.hyperparameters.abliteration
             ? "adapterAbliteration"
             : "adapter",
@@ -1883,7 +1882,7 @@ export async function runLocalPipeline(input: {
         !!input.config.gpu,
       )
     : undefined;
-  const reinforcement = trainer && input.request.hyperparameters.rl && !input.config.dryRun
+  const reinforcement = trainer && input.request.hyperparameters.rl && !envRl && !input.config.dryRun
     ? await resolveTrainer("adapterRl", input.trainers) : undefined;
   const startedPerf = performance.now();
   const startedAt = new Date().toISOString();

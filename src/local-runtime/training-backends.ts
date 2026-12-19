@@ -43,7 +43,7 @@ type TrainingJobs = {
   adapter: AdapterJob;
   adapterRl: AdapterJob;
   adapterAbliteration: AdapterJob;
-  adapterGameRl: AdapterJob;
+  adapterEnvRl: AdapterJob;
   decision: StepJob<"train.py">;
 } & { [K in FoundationStage]: StepJob<`${K}.py`> };
 
@@ -57,7 +57,7 @@ function foundation<K extends FoundationStage>(stage: K): TrainingBackend<StepJo
   };
 }
 
-function peftTrainer(id: string, worker: "train" | "rl" | "abliterate" | "game_rl"): TrainingBackend<AdapterJob> {
+function peftTrainer(id: string, worker: "train" | "rl" | "abliterate" | "env_rl"): TrainingBackend<AdapterJob> {
   const command = () => buildBundledPythonCommand(`${worker}.py`);
   return {
     id, supportsAws: worker === "train",
@@ -71,7 +71,7 @@ const bundled: TrainingBackends = {
   adapter: peftTrainer("transformers-peft", "train"),
   adapterRl: peftTrainer("peft-rl", "rl"),
   adapterAbliteration: peftTrainer("peft-abliteration", "abliterate"),
-  adapterGameRl: peftTrainer("peft-game-rl", "game_rl"),
+  adapterEnvRl: peftTrainer("peft-env-rl", "env_rl"),
   decision: {
     id: "laya",
     fingerprint: () => workerFingerprint("decision/train"),

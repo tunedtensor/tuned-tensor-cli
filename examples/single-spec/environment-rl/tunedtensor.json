@@ -13,7 +13,7 @@
     "seed": 42,
     "lora_rank": 16,
     "lora_alpha": 32,
-    "game_rl": {
+    "rl": {
       "environment": "liars_dice",
       "algorithm": "grpo",
       "steps": 36,

@@ -366,11 +366,11 @@ def main() -> None:
     started = time.perf_counter()
     requested_model = str(hp("base_model", CERTIFIED_BASE_MODEL))
     model_source = resolve_model_source()
-    assert_certified_base_model(requested_model, "Game RL base model")
+    assert_certified_base_model(requested_model, "Environment RL base model")
     assert_certified_base_model_revision(
         requested_model,
         hp("base_model_revision"),
-        "Game RL base model revision",
+        "Environment RL base model revision",
         local_source=Path(model_source).is_dir(),
     )
     cuda = require_cuda()
@@ -379,18 +379,18 @@ def main() -> None:
 
     seed = hp_int("seed", 42)
     set_seed(seed)
-    environment = str(hp("game_rl_environment", "liars_dice"))
+    environment = str(hp("rl_environment", "liars_dice"))
     if environment != "liars_dice":
-        raise ValueError(f"Unsupported game_rl environment: {environment!r}")
-    algorithm = str(hp("game_rl_algorithm", "grpo"))
-    steps = hp_int("game_rl_steps", 36)
-    group_size = hp_int("game_rl_group_size", 8)
-    learning_rate = hp_float("game_rl_learning_rate", 2e-5)
-    kl_beta = hp_float("game_rl_kl_beta", 0.02)
-    max_new_tokens = hp_int("game_rl_max_new_tokens", 64)
-    temperature = hp_float("game_rl_temperature", 0.8)
-    self_play_ratio = hp_float("game_rl_self_play_ratio", 0.5)
-    eval_games = hp_int("game_rl_eval_games", 50)
+        raise ValueError(f"Unsupported rl environment: {environment!r}")
+    algorithm = str(hp("rl_algorithm", "grpo"))
+    steps = hp_int("rl_steps", 36)
+    group_size = hp_int("rl_group_size", 8)
+    learning_rate = hp_float("rl_learning_rate", 2e-5)
+    kl_beta = hp_float("rl_kl_beta", 0.02)
+    max_new_tokens = hp_int("rl_max_new_tokens", 64)
+    temperature = hp_float("rl_temperature", 0.8)
+    self_play_ratio = hp_float("rl_self_play_ratio", 0.5)
+    eval_games = hp_int("rl_eval_games", 50)
 
     lora_rank = hp_int("lora_rank", 16)
     lora_alpha = hp_int("lora_alpha", 32)
@@ -425,16 +425,16 @@ def main() -> None:
     if device_map is not None:
         model_kwargs["device_map"] = device_map
 
-    print(f"[game_rl] Loading {requested_model} from {model_source}", flush=True)
+    print(f"[env_rl] Loading {requested_model} from {model_source}", flush=True)
     base_model = model_class.from_pretrained(model_source, **model_kwargs)
     assert_certified_model_config(base_model.config, expected_model_id=requested_model)
     if device_map is None:
         base_model = base_model.to("cuda")
     base_model.eval()
 
-    print(f"[game_rl] Evaluating baseline on {eval_games} {environment} games...", flush=True)
+    print(f"[env_rl] Evaluating baseline on {eval_games} {environment} games...", flush=True)
     baseline_game = eval_liars_dice(base_model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
-    print(f"[game_rl] Baseline: {baseline_game}", flush=True)
+    print(f"[env_rl] Baseline: {baseline_game}", flush=True)
 
     lora_config = LoraConfig(
         r=lora_rank,
@@ -503,14 +503,14 @@ def main() -> None:
         if step == 1 or step % max(1, steps // 10) == 0 or step == steps:
             valid_rate = sum(1 for ep in episodes if ep[2]) / group_size
             print(
-                f"[game_rl] step {step}/{steps}: reward={mean_r:+.3f} valid={valid_rate*100:.1f}% kl={last_kl:.4f}",
+                f"[env_rl] step {step}/{steps}: reward={mean_r:+.3f} valid={valid_rate*100:.1f}% kl={last_kl:.4f}",
                 flush=True,
             )
 
     model.eval()
-    print(f"[game_rl] Evaluating post-RL on {eval_games} {environment} games...", flush=True)
+    print(f"[env_rl] Evaluating post-RL on {eval_games} {environment} games...", flush=True)
     post_rl_game = eval_liars_dice(model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
-    print(f"[game_rl] Post-RL: {post_rl_game}", flush=True)
+    print(f"[env_rl] Post-RL: {post_rl_game}", flush=True)
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -520,7 +520,7 @@ def main() -> None:
     duration_s = round(time.perf_counter() - started, 2)
     metrics = {
         "ok": True,
-        "method": "game_rl",
+        "method": "env_rl",
         "environment": environment,
         "algorithm": algorithm,
         "steps": steps,
@@ -539,7 +539,7 @@ def main() -> None:
     }
     (MODEL_DIR / "training-metrics.json").write_text(json.dumps(metrics, indent=2) + "\n", encoding="utf-8")
     write_model_archive(MODEL_DIR, OUTPUT_DIR / "model.tar.gz")
-    print(f"[game_rl] Done in {duration_s}s.", flush=True)
+    print(f"[env_rl] Done in {duration_s}s.", flush=True)
 
 
 if __name__ == "__main__":
