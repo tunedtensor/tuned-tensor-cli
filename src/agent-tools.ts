@@ -597,7 +597,7 @@ export function createTunedTensorTools(
           placement: "local CUDA only",
           example: { steps: 16, reward: "exact_match" },
           environment_example: { environment: "liars_dice", algorithm: "grpo", steps: 36, group_size: 8, self_play_ratio: 0.5 },
-          note: "Supports two modes under hyperparameters.rl: (1) dataset-backed post-SFT REINFORCE (reward: exact_match or numeric_accuracy), and (2) multi-turn environment GRPO (environment: liars_dice) with frozen-base KL regularization and before/after environment evaluation. Pair environment RL with evaluation.generalRegression to measure cross-domain transfer.",
+          note: "Supports two modes under hyperparameters.rl: (1) dataset-backed post-SFT REINFORCE (reward: exact_match or numeric_accuracy), and (2) multi-turn environment GRPO (environment: liars_dice or hanabi) with frozen-base KL regularization and before/after environment evaluation. Pair environment RL with evaluation.generalRegression to measure cross-domain transfer.",
         },
         optional_abliteration: {
           enabled_when: "hyperparameters.abliteration is present",
