@@ -46,6 +46,11 @@ class EnvRlUnitTests(unittest.TestCase):
             else:
                 self.assertEqual(act, "LIAR")
 
+    def test_stop_token_ids_deduplicates_model_and_tokenizer_eos(self) -> None:
+        self.assertEqual(env_rl.stop_token_ids([151645, 151643], 151643), [151645, 151643])
+        self.assertEqual(env_rl.stop_token_ids(2, 1), [2, 1])
+        self.assertEqual(env_rl.stop_token_ids(None, 2), [2])
+
 
 if __name__ == "__main__":
     unittest.main()

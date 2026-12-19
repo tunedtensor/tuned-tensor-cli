@@ -97,7 +97,7 @@ def model_revision_kwargs(model_source: str) -> dict[str, str]:
 def require_cuda() -> dict[str, Any]:
     if not torch.cuda.is_available():
         raise RuntimeError(
-            "TT local game RL requires an NVIDIA CUDA GPU. "
+            "TT local environment RL requires an NVIDIA CUDA GPU. "
             "Run this workflow on a supported CUDA host and verify it first with tt doctor."
         )
     device_index = torch.cuda.current_device()
@@ -108,6 +108,11 @@ def require_cuda() -> dict[str, Any]:
         "compute_capability": f"{properties.major}.{properties.minor}",
         "bf16_supported": torch.cuda.is_bf16_supported(),
     }
+
+
+def stop_token_ids(model_eos: int | list[int] | None, tokenizer_eos: int | None) -> list[int]:
+    ids = model_eos if isinstance(model_eos, list) else [model_eos]
+    return list(dict.fromkeys(token for token in [*ids, tokenizer_eos] if token is not None))
 
 
 def all_legal_bids(current_bid: tuple[int, int] | None) -> list[tuple[int, int]]:
@@ -260,11 +265,15 @@ def play_liars_dice_episode(
             )
             prompt_ids = tokenizer.encode(rendered, add_special_tokens=False)
             inp = torch.tensor([prompt_ids], dtype=torch.long, device=target_device)
+            eos_ids = stop_token_ids(
+                getattr(getattr(model, "generation_config", None), "eos_token_id", None),
+                tokenizer.eos_token_id,
+            )
             with torch.inference_mode():
                 gen_kwargs: dict[str, Any] = {
                     "max_new_tokens": max_new_tokens,
                     "pad_token_id": tokenizer.pad_token_id,
-                    "eos_token_id": tokenizer.eos_token_id,
+                    "eos_token_id": eos_ids or tokenizer.eos_token_id,
                 }
                 if greedy:
                     gen_kwargs["do_sample"] = False
@@ -445,7 +454,8 @@ def main() -> None:
         task_type="CAUSAL_LM",
     )
     model = get_peft_model(base_model, lora_config)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate, weight_decay=0.01)
+    trainable_params = [p for p in model.parameters() if p.requires_grad]
+    optimizer = torch.optim.AdamW(trainable_params, lr=learning_rate, weight_decay=0.01)
     rng = random.Random(seed + 100)
 
     mean_rewards: list[float] = []
@@ -470,7 +480,13 @@ def main() -> None:
 
         rewards = [ep[0] for ep in episodes]
         mean_r = sum(rewards) / len(rewards)
-        std_r = math.sqrt(sum((x - mean_r) ** 2 for x in rewards) / len(rewards))
+        opp_rewards = [ep[0] for ep in episodes if not ep[3]]
+        opp_mean = sum(opp_rewards) / len(opp_rewards) if opp_rewards else mean_r
+        opp_std = (
+            math.sqrt(sum((x - opp_mean) ** 2 for x in opp_rewards) / len(opp_rewards))
+            if opp_rewards
+            else 0.0
+        )
         mean_rewards.append(mean_r)
 
         model.train()
@@ -484,7 +500,7 @@ def main() -> None:
                 if self_play:
                     adv = -1.5 if not turn.valid else (reward if turn.player_id == 0 else -reward)
                 else:
-                    adv = (reward - mean_r) / (std_r + 1e-6) if std_r > 1e-6 else (0.25 * reward)
+                    adv = (reward - opp_mean) / (opp_std + 1e-6) if opp_std > 1e-6 else (0.25 * reward)
                 logp = sequence_logprobs(model, turn.prompt_ids, turn.response_ids)
                 with torch.no_grad():
                     with model.disable_adapter():
@@ -496,7 +512,7 @@ def main() -> None:
                 turn_count += 1
 
         if turn_count > 0:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
             optimizer.step()
             last_kl = total_kl / turn_count
 
@@ -514,6 +530,9 @@ def main() -> None:
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    for config in model.peft_config.values():
+        config.base_model_name_or_path = requested_model
+        config.revision = hp("base_model_revision")
     model.save_pretrained(MODEL_DIR)
     tokenizer.save_pretrained(MODEL_DIR)
 
