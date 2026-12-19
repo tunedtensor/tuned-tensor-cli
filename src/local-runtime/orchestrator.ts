@@ -59,6 +59,7 @@ import {
   splitSpecExamples,
 } from "./evaluation.js";
 import { launchProcessTraining } from "./process-training.js";
+import { runLocalBenchmark } from "./benchmark-runner.js";
 import {
   assertUsableModelArtifact,
   defaultBaseModelRevision,
@@ -1752,6 +1753,32 @@ async function runReportStage(args: {
       failures: gate.failures,
     };
   }
+  let benchmarksReport: RunReport["benchmarks"];
+  const benchConfig = args.config.evaluation.benchmarks;
+  if (benchConfig && !args.config.dryRun && !args.config.gpu && training.model_artifact_uri) {
+    const adapterPath = training.model_artifact_uri.startsWith("file://")
+      ? fileURLToPath(training.model_artifact_uri)
+      : training.model_artifact_uri;
+    await args.reporter?.onEvent?.({
+      stage: "reporting",
+      status: "running",
+      message: `Running logprob benchmark suites (${benchConfig.suites.join(", ")}).`,
+    });
+    benchmarksReport = await runLocalBenchmark({
+      model: args.prepared.request.spec_snapshot.base_model,
+      revision: args.prepared.request.hyperparameters.base_model_revision,
+      adapter: adapterPath,
+      compare: true,
+      suites: benchConfig.suites,
+      benchmarksDir: benchConfig.benchmarksDir,
+      maxExamples: benchConfig.maxExamples,
+      batchSize: benchConfig.batchSize,
+      seed: benchConfig.seed,
+      outputPath: join(args.prepared.artifacts.runDir, "benchmarks-report.json"),
+      logPath: join(args.prepared.artifacts.runDir, "benchmarks.log"),
+      timeoutMs: args.config.evaluation.timeoutMs,
+    });
+  }
   const completedAt = new Date().toISOString();
   const duration = elapsed(args.startedPerf);
   const provenance = await buildRunProvenance({
@@ -1783,6 +1810,7 @@ async function runReportStage(args: {
       ...adapterQuality(baseline, candidate, args.config.evaluation.taskQuality, supervised),
     } : undefined,
     general_regression: generalRegression,
+    benchmarks: benchmarksReport,
     training,
     provenance,
     artifact_uris: {

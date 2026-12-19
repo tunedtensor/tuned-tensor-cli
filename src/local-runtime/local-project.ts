@@ -98,6 +98,10 @@ export function resolveLocalRunInputPaths(raw: unknown, inputPath: string): unkn
   }
   const regression = (value.evaluation as { generalRegression?: Record<string, unknown> } | undefined)?.generalRegression;
   if (regression?.dataset !== undefined) regression.dataset = resolveLocalReference(regression.dataset, baseDirectory);
+  const benchmarks = (value.evaluation as { benchmarks?: Record<string, unknown> } | undefined)?.benchmarks;
+  if (benchmarks?.benchmarksDir !== undefined) {
+    benchmarks.benchmarksDir = resolveLocalReference(benchmarks.benchmarksDir, baseDirectory);
+  }
   const abliteration = (value.hyperparameters as { abliteration?: Record<string, unknown> } | undefined)?.abliteration;
   if (abliteration?.harmless_dataset !== undefined) {
     abliteration.harmless_dataset = resolveLocalReference(abliteration.harmless_dataset, baseDirectory);
