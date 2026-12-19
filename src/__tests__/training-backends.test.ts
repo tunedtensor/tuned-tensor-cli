@@ -92,6 +92,9 @@ it("validates environment RL under hyperparameters.rl and mutual exclusivity", a
     group_size: 8,
     self_play_ratio: 0.5,
   });
+  const hanabi = adapterRlSchema.parse({ environment: "hanabi", steps: 20 });
+  expect(isEnvironmentRl(hanabi)).toBe(true);
+  expect(hanabi).toMatchObject({ environment: "hanabi", algorithm: "grpo", steps: 20 });
   for (const invalid of [
     { environment: "chess" },
     { environment: "liars_dice", steps: 0 },

@@ -51,6 +51,46 @@ class EnvRlUnitTests(unittest.TestCase):
         self.assertEqual(env_rl.stop_token_ids(2, 1), [2, 1])
         self.assertEqual(env_rl.stop_token_ids(None, 2), [2])
 
+    def test_parse_hanabi_action_rules(self) -> None:
+        partner = [("R", 1), ("B", 2), ("R", 3)]
+        self.assertEqual(
+            env_rl.parse_hanabi_action("Play slot 1.\nACTION: PLAY 1", hand_size=3, partner_hand=partner, clues=4),
+            ("PLAY", 1),
+        )
+        # Cannot discard at max clues
+        self.assertEqual(
+            env_rl.parse_hanabi_action("ACTION: DISCARD 0", hand_size=3, partner_hand=partner, clues=4),
+            ("INVALID", None),
+        )
+        self.assertEqual(
+            env_rl.parse_hanabi_action("ACTION: DISCARD 0", hand_size=3, partner_hand=partner, clues=3),
+            ("DISCARD", 0),
+        )
+        # Clue color/rank must exist in partner's hand and require clues > 0
+        self.assertEqual(
+            env_rl.parse_hanabi_action("ACTION: CLUE COLOR B", hand_size=3, partner_hand=partner, clues=1),
+            ("CLUE_COLOR", "B"),
+        )
+        self.assertEqual(
+            env_rl.parse_hanabi_action("ACTION: CLUE COLOR B", hand_size=3, partner_hand=partner, clues=0),
+            ("INVALID", None),
+        )
+        self.assertEqual(
+            env_rl.parse_hanabi_action("ACTION: CLUE RANK 2", hand_size=3, partner_hand=[("R", 1)], clues=2),
+            ("INVALID", None),
+        )
+
+    def test_hanabi_partner_deduction_and_cluing(self) -> None:
+        know = [env_rl._new_hanabi_knowledge(), env_rl._new_hanabi_knowledge(), env_rl._new_hanabi_knowledge()]
+        know[1]["rank"] = 1
+        # At R=0, B=0, any known rank-1 card is definitely playable
+        act = env_rl.hanabi_partner_action(know, [("R", 2), ("B", 3)], [env_rl._new_hanabi_knowledge()] * 2, {"R": 0, "B": 0}, clues=4)
+        self.assertEqual(act, ("PLAY", 1))
+        # When no card is known playable, clue partner's playable card
+        know_empty = [env_rl._new_hanabi_knowledge()] * 3
+        act2 = env_rl.hanabi_partner_action(know_empty, [("R", 1), ("B", 3)], [env_rl._new_hanabi_knowledge()] * 2, {"R": 0, "B": 0}, clues=4)
+        self.assertEqual(act2, ("CLUE_RANK", 1))
+
 
 if __name__ == "__main__":
     unittest.main()

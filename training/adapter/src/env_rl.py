@@ -52,6 +52,31 @@ LIARS_DICE_SYSTEM = (
 
 ACTION_RE = re.compile(r"(?:ACTION:\s*)?(LIAR|BID\s+([1-4])\s+([1-6]))\b", re.I)
 
+HANABI_COLORS = ("R", "B")
+HANABI_RANK_COUNTS = {1: 3, 2: 2, 3: 1}
+HANABI_HAND_SIZE = 3
+HANABI_MAX_CLUES = 4
+HANABI_MAX_LIVES = 3
+HANABI_MAX_SCORE = len(HANABI_COLORS) * len(HANABI_RANK_COUNTS)
+
+HANABI_SYSTEM = (
+    "You are playing 2-player cooperative Mini-Hanabi. "
+    "There are 2 colors (R, B) and ranks 1-3 (counts: three 1s, two 2s, one 3 per color; max score 6). "
+    "You can see your partner's 3 cards, but NOT your own — only clues given to you. "
+    "Goal: play cards onto R and B firework piles in order 1 -> 2 -> 3 without losing all 3 lives. "
+    "Legal actions (choose exactly one on its own line at the end): "
+    "`ACTION: PLAY <0|1|2>` (play your card slot), "
+    "`ACTION: DISCARD <0|1|2>` (only when clues < 4; restores +1 clue), "
+    "`ACTION: CLUE COLOR <R|B>` (only when clues > 0 and partner holds that color), "
+    "`ACTION: CLUE RANK <1|2|3>` (only when clues > 0 and partner holds that rank). "
+    "Think briefly (1-2 short sentences), then end with `ACTION: ...`."
+)
+
+HANABI_ACTION_RE = re.compile(
+    r"(?:ACTION:\s*)?(PLAY\s+([0-2])|DISCARD\s+([0-2])|CLUE\s+COLOR\s+([RB])|CLUE\s+RANK\s+([1-3]))\b",
+    re.I,
+)
+
 
 def load_hyperparameters() -> dict[str, str]:
     if not HYPERPARAMETERS_PATH.is_file():
@@ -221,6 +246,7 @@ class TurnRecord:
     response_ids: list[int]
     player_id: int
     valid: bool
+    turn_reward: float = 0.0
 
 
 def play_liars_dice_episode(
@@ -351,6 +377,415 @@ def eval_liars_dice(
     }
 
 
+def _new_hanabi_knowledge() -> dict[str, Any]:
+    return {"color": None, "rank": None, "not_colors": set(), "not_ranks": set()}
+
+
+def _hanabi_known_color(knowledge: dict[str, Any]) -> str | None:
+    if knowledge["color"] is not None:
+        return knowledge["color"]
+    remaining = [c for c in HANABI_COLORS if c not in knowledge["not_colors"]]
+    return remaining[0] if len(remaining) == 1 else None
+
+
+def _hanabi_known_rank(knowledge: dict[str, Any]) -> int | None:
+    if knowledge["rank"] is not None:
+        return knowledge["rank"]
+    remaining = [r for r in (1, 2, 3) if r not in knowledge["not_ranks"]]
+    return remaining[0] if len(remaining) == 1 else None
+
+
+def _hanabi_is_definitely_playable(knowledge: dict[str, Any], fireworks: dict[str, int]) -> bool:
+    color = _hanabi_known_color(knowledge)
+    rank = _hanabi_known_rank(knowledge)
+    if color is not None and rank is not None:
+        return fireworks[color] + 1 == rank
+    if rank is not None:
+        possible_colors = [c for c in HANABI_COLORS if c not in knowledge["not_colors"]]
+        return bool(possible_colors) and all(fireworks[c] + 1 == rank for c in possible_colors)
+    return False
+
+
+def _hanabi_is_definitely_useless(knowledge: dict[str, Any], fireworks: dict[str, int]) -> bool:
+    color = _hanabi_known_color(knowledge)
+    rank = _hanabi_known_rank(knowledge)
+    if color is not None and rank is not None:
+        return rank <= fireworks[color]
+    if rank is not None:
+        possible_colors = [c for c in HANABI_COLORS if c not in knowledge["not_colors"]]
+        return bool(possible_colors) and all(rank <= fireworks[c] for c in possible_colors)
+    if color is not None and fireworks[color] >= 3:
+        return True
+    return False
+
+
+def parse_hanabi_action(
+    text: str,
+    *,
+    hand_size: int,
+    partner_hand: list[tuple[str, int]],
+    clues: int,
+) -> tuple[str, Any]:
+    clean = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.I)
+    if "<|content_text|>" in clean:
+        clean = clean.split("<|content_text|>", 1)[1]
+    matches = list(HANABI_ACTION_RE.finditer(clean))
+    if not matches:
+        return "INVALID", None
+    match = matches[-1]
+    if match.group(2) is not None:
+        idx = int(match.group(2))
+        return ("PLAY", idx) if 0 <= idx < hand_size else ("INVALID", None)
+    if match.group(3) is not None:
+        idx = int(match.group(3))
+        if clues >= HANABI_MAX_CLUES or not (0 <= idx < hand_size):
+            return "INVALID", None
+        return "DISCARD", idx
+    if match.group(4) is not None:
+        color = match.group(4).upper()
+        if clues <= 0 or not any(c == color for c, _ in partner_hand):
+            return "INVALID", None
+        return "CLUE_COLOR", color
+    if match.group(5) is not None:
+        rank = int(match.group(5))
+        if clues <= 0 or not any(r == rank for _, r in partner_hand):
+            return "INVALID", None
+        return "CLUE_RANK", rank
+    return "INVALID", None
+
+
+def hanabi_partner_action(
+    own_knowledge: list[dict[str, Any]],
+    partner_hand: list[tuple[str, int]],
+    partner_knowledge: list[dict[str, Any]],
+    fireworks: dict[str, int],
+    clues: int,
+) -> tuple[str, Any]:
+    for idx, know in enumerate(own_knowledge):
+        if _hanabi_is_definitely_playable(know, fireworks):
+            return "PLAY", idx
+    if clues > 0:
+        for idx, (color, rank) in enumerate(partner_hand):
+            if fireworks[color] + 1 == rank:
+                pk = partner_knowledge[idx]
+                if _hanabi_known_rank(pk) is None:
+                    return "CLUE_RANK", rank
+                if _hanabi_known_color(pk) is None:
+                    return "CLUE_COLOR", color
+    if clues < HANABI_MAX_CLUES:
+        for idx, know in enumerate(own_knowledge):
+            if _hanabi_is_definitely_useless(know, fireworks):
+                return "DISCARD", idx
+        for idx, know in enumerate(own_knowledge):
+            if know["color"] is None and know["rank"] is None:
+                return "DISCARD", idx
+        return "DISCARD", 0
+    if clues > 0 and partner_hand:
+        return "CLUE_RANK", partner_hand[0][1]
+    return "PLAY", 0
+
+
+def _format_hanabi_knowledge(knowledge: dict[str, Any]) -> str:
+    parts: list[str] = []
+    c = _hanabi_known_color(knowledge)
+    r = _hanabi_known_rank(knowledge)
+    if c is not None:
+        parts.append(f"color={c}")
+    elif knowledge["not_colors"]:
+        parts.append(f"not {','.join(sorted(knowledge['not_colors']))}")
+    if r is not None:
+        parts.append(f"rank={r}")
+    elif knowledge["not_ranks"]:
+        parts.append(f"not {','.join(str(x) for x in sorted(knowledge['not_ranks']))}")
+    return ", ".join(parts) if parts else "unknown"
+
+
+def format_hanabi_prompt(
+    own_knowledge: list[dict[str, Any]],
+    partner_hand: list[tuple[str, int]],
+    fireworks: dict[str, int],
+    clues: int,
+    lives: int,
+    deck_left: int,
+    discards: list[str],
+    history: list[str],
+) -> str:
+    own_str = "; ".join(f"[{i}] {_format_hanabi_knowledge(k)}" for i, k in enumerate(own_knowledge))
+    partner_str = ", ".join(f"[{i}] {c}{r}" for i, (c, r) in enumerate(partner_hand))
+    discard_str = ", ".join(discards[-6:]) if discards else "none"
+    hist_str = "; ".join(history[-4:]) if history else "none yet"
+    legal_hints = [f"PLAY 0..{len(own_knowledge) - 1}"]
+    if clues < HANABI_MAX_CLUES:
+        legal_hints.append(f"DISCARD 0..{len(own_knowledge) - 1}")
+    if clues > 0:
+        p_colors = sorted({c for c, _ in partner_hand})
+        p_ranks = sorted({r for _, r in partner_hand})
+        if p_colors:
+            legal_hints.append(f"CLUE COLOR {'/'.join(p_colors)}")
+        if p_ranks:
+            legal_hints.append(f"CLUE RANK {'/'.join(str(r) for r in p_ranks)}")
+    return (
+        f"Fireworks: R={fireworks['R']}, B={fireworks['B']} (score {fireworks['R'] + fireworks['B']}/{HANABI_MAX_SCORE})\n"
+        f"Clues: {clues}/{HANABI_MAX_CLUES} | Lives: {lives}/{HANABI_MAX_LIVES} | Deck left: {deck_left}\n"
+        f"Partner's hand (visible): {partner_str}\n"
+        f"Your hidden hand clues: {own_str}\n"
+        f"Recent discards: {discard_str}\n"
+        f"Recent turns: {hist_str}\n"
+        f"Legal options: {', '.join(legal_hints)}\n"
+        f"Choose your move."
+    )
+
+
+def play_hanabi_episode(
+    model: Any,
+    tokenizer: Any,
+    base_model: str,
+    rng: random.Random,
+    *,
+    self_play: bool,
+    greedy: bool,
+    max_new_tokens: int,
+    temperature: float,
+) -> tuple[float, list[TurnRecord], bool, int, bool]:
+    deck = [(c, r) for c in HANABI_COLORS for r, count in HANABI_RANK_COUNTS.items() for _ in range(count)]
+    rng.shuffle(deck)
+    hands: list[list[tuple[str, int]]] = [[], []]
+    knowledge: list[list[dict[str, Any]]] = [[], []]
+    for _ in range(HANABI_HAND_SIZE):
+        for p in (0, 1):
+            hands[p].append(deck.pop())
+            knowledge[p].append(_new_hanabi_knowledge())
+
+    fireworks = {c: 0 for c in HANABI_COLORS}
+    clues = HANABI_MAX_CLUES
+    lives = HANABI_MAX_LIVES
+    discards: list[str] = []
+    history: list[str] = []
+    model_seat = rng.randint(0, 1) if not self_play else 0
+    turns: list[TurnRecord] = []
+    all_valid = True
+    tpl_kwargs = chat_template_kwargs(base_model)
+    target_device = next(model.parameters()).device
+    eos_ids = stop_token_ids(
+        getattr(getattr(model, "generation_config", None), "eos_token_id", None),
+        tokenizer.eos_token_id,
+    )
+
+    active = 0
+    final_turns_left: int | None = None
+    for _ in range(16):
+        if lives <= 0 or sum(fireworks.values()) >= HANABI_MAX_SCORE:
+            break
+        if final_turns_left is not None and final_turns_left <= 0:
+            break
+        partner = 1 - active
+        is_model_turn = self_play or (active == model_seat)
+        if is_model_turn:
+            messages = [
+                {"role": "system", "content": HANABI_SYSTEM},
+                {
+                    "role": "user",
+                    "content": format_hanabi_prompt(
+                        knowledge[active],
+                        hands[partner],
+                        fireworks,
+                        clues,
+                        lives,
+                        len(deck),
+                        discards,
+                        history,
+                    ),
+                },
+            ]
+            rendered = tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+                **tpl_kwargs,
+            )
+            prompt_ids = tokenizer.encode(rendered, add_special_tokens=False)
+            inp = torch.tensor([prompt_ids], dtype=torch.long, device=target_device)
+            with torch.inference_mode():
+                gen_kwargs: dict[str, Any] = {
+                    "max_new_tokens": max_new_tokens,
+                    "pad_token_id": tokenizer.pad_token_id,
+                    "eos_token_id": eos_ids or tokenizer.eos_token_id,
+                }
+                if greedy:
+                    gen_kwargs["do_sample"] = False
+                else:
+                    gen_kwargs["do_sample"] = True
+                    gen_kwargs["temperature"] = temperature
+                    gen_kwargs["top_p"] = 0.95
+                out = model.generate(input_ids=inp, attention_mask=torch.ones_like(inp), **gen_kwargs)
+            resp_ids = out[0][len(prompt_ids) :].tolist()
+            resp_text = tokenizer.decode(resp_ids, skip_special_tokens=True)
+            act_type, val = parse_hanabi_action(
+                resp_text,
+                hand_size=len(hands[active]),
+                partner_hand=hands[partner],
+                clues=clues,
+            )
+            valid = act_type != "INVALID"
+            current_turn = TurnRecord(
+                prompt_ids=prompt_ids,
+                response_ids=resp_ids,
+                player_id=active,
+                valid=valid,
+                turn_reward=-1.2 if not valid else 0.0,
+            )
+            turns.append(current_turn)
+            if not valid:
+                all_valid = False
+                break
+        else:
+            current_turn = None
+            act_type, val = hanabi_partner_action(
+                knowledge[active],
+                hands[partner],
+                knowledge[partner],
+                fireworks,
+                clues,
+            )
+
+        actor = f"P{active}"
+        step_reward = 0.0
+        if act_type == "PLAY":
+            card = hands[active].pop(val)
+            knowledge[active].pop(val)
+            c, r = card
+            if fireworks[c] + 1 == r:
+                fireworks[c] = r
+                if r == 3 and clues < HANABI_MAX_CLUES:
+                    clues += 1
+                step_reward = 0.6
+                history.append(f"{actor} played {c}{r} (ok)")
+            else:
+                lives -= 1
+                discards.append(f"{c}{r}")
+                step_reward = -0.5
+                history.append(f"{actor} misfired {c}{r}")
+            if deck:
+                hands[active].append(deck.pop())
+                knowledge[active].append(_new_hanabi_knowledge())
+        elif act_type == "DISCARD":
+            card = hands[active].pop(val)
+            knowledge[active].pop(val)
+            c, r = card
+            clues = min(HANABI_MAX_CLUES, clues + 1)
+            discards.append(f"{c}{r}")
+            if r <= fireworks[c]:
+                step_reward = 0.15
+            elif r == 3 and fireworks[c] < 3:
+                step_reward = -0.25
+            else:
+                step_reward = 0.05
+            history.append(f"{actor} discarded {c}{r}")
+            if deck:
+                hands[active].append(deck.pop())
+                knowledge[active].append(_new_hanabi_knowledge())
+        elif act_type == "CLUE_COLOR":
+            clues -= 1
+            revealed_playable = False
+            revealed_any = False
+            for idx, (c, r) in enumerate(hands[partner]):
+                if c == val:
+                    if knowledge[partner][idx]["color"] != val:
+                        revealed_any = True
+                        if fireworks[c] + 1 == r:
+                            revealed_playable = True
+                    knowledge[partner][idx]["color"] = val
+                else:
+                    knowledge[partner][idx]["not_colors"].add(val)
+            step_reward = 0.25 if revealed_playable else (0.05 if revealed_any else -0.05)
+            history.append(f"{actor} clued color {val}")
+        elif act_type == "CLUE_RANK":
+            clues -= 1
+            revealed_playable = False
+            revealed_any = False
+            for idx, (c, r) in enumerate(hands[partner]):
+                if r == val:
+                    if knowledge[partner][idx]["rank"] != val:
+                        revealed_any = True
+                        if fireworks[c] + 1 == r:
+                            revealed_playable = True
+                    knowledge[partner][idx]["rank"] = val
+                else:
+                    knowledge[partner][idx]["not_ranks"].add(val)
+            step_reward = 0.25 if revealed_playable else (0.05 if revealed_any else -0.05)
+            history.append(f"{actor} clued rank {val}")
+
+        if current_turn is not None:
+            current_turn.turn_reward = step_reward
+
+        if final_turns_left is not None:
+            final_turns_left -= 1
+        elif not deck:
+            final_turns_left = 2
+        active = partner
+
+    bombed_out = lives <= 0
+    score = 0 if bombed_out else sum(fireworks.values())
+    terminal_bonus = -0.4 if bombed_out else 0.5 * (score / HANABI_MAX_SCORE)
+    for t in turns:
+        if t.valid:
+            t.turn_reward += terminal_bonus
+    if not all_valid:
+        reward = -0.8 + 0.5 * (score / HANABI_MAX_SCORE)
+    elif bombed_out:
+        reward = -0.8
+    else:
+        reward = -0.2 + 1.2 * (score / HANABI_MAX_SCORE)
+    return reward, turns, all_valid, score, bombed_out
+
+
+def eval_hanabi(
+    model: Any,
+    tokenizer: Any,
+    base_model: str,
+    num_games: int,
+    max_new_tokens: int,
+    seed: int = 1000,
+) -> dict[str, Any]:
+    rng = random.Random(seed)
+    total_score = 0
+    wins = 0
+    valid_games = 0
+    bomb_outs = 0
+    total_turns = 0
+    for _ in range(num_games):
+        _reward, turns, valid, score, bombed_out = play_hanabi_episode(
+            model,
+            tokenizer,
+            base_model,
+            rng,
+            self_play=False,
+            greedy=True,
+            max_new_tokens=max_new_tokens,
+            temperature=0.0,
+        )
+        total_score += score
+        if score >= 4:
+            wins += 1
+        if valid:
+            valid_games += 1
+        if bombed_out:
+            bomb_outs += 1
+        total_turns += len(turns)
+    avg_score = total_score / max(1, num_games)
+    return {
+        "games": num_games,
+        "avg_score": round(avg_score, 3),
+        "max_score": HANABI_MAX_SCORE,
+        "normalized_score": round(avg_score / HANABI_MAX_SCORE, 4),
+        "wins": wins,
+        "win_rate": round(wins / max(1, num_games), 4),
+        "valid_game_rate": round(valid_games / max(1, num_games), 4),
+        "bomb_out_rate": round(bomb_outs / max(1, num_games), 4),
+        "avg_model_turns": round(total_turns / max(1, num_games), 2),
+    }
+
+
 def sequence_logprobs(model: Any, prompt_ids: list[int], response_ids: list[int]) -> torch.Tensor:
     target_device = next(model.parameters()).device
     full_ids = prompt_ids + response_ids
@@ -389,8 +824,10 @@ def main() -> None:
     seed = hp_int("seed", 42)
     set_seed(seed)
     environment = str(hp("rl_environment", "liars_dice"))
-    if environment != "liars_dice":
+    if environment not in ("liars_dice", "hanabi"):
         raise ValueError(f"Unsupported rl environment: {environment!r}")
+    is_cooperative = environment == "hanabi"
+    eval_fn = eval_hanabi if environment == "hanabi" else eval_liars_dice
     algorithm = str(hp("rl_algorithm", "grpo"))
     steps = hp_int("rl_steps", 36)
     group_size = hp_int("rl_group_size", 8)
@@ -442,7 +879,7 @@ def main() -> None:
     base_model.eval()
 
     print(f"[env_rl] Evaluating baseline on {eval_games} {environment} games...", flush=True)
-    baseline_game = eval_liars_dice(base_model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
+    baseline_game = eval_fn(base_model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
     print(f"[env_rl] Baseline: {baseline_game}", flush=True)
 
     lora_config = LoraConfig(
@@ -466,16 +903,28 @@ def main() -> None:
         episodes: list[tuple[float, list[TurnRecord], bool, bool]] = []
         for idx in range(group_size):
             self_play = (idx / group_size) < self_play_ratio
-            reward, turns, valid = play_liars_dice_episode(
-                model,
-                tokenizer,
-                requested_model,
-                rng,
-                self_play=self_play,
-                greedy=False,
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-            )
+            if environment == "hanabi":
+                reward, turns, valid, _score, _bombed = play_hanabi_episode(
+                    model,
+                    tokenizer,
+                    requested_model,
+                    rng,
+                    self_play=self_play,
+                    greedy=False,
+                    max_new_tokens=max_new_tokens,
+                    temperature=temperature,
+                )
+            else:
+                reward, turns, valid = play_liars_dice_episode(
+                    model,
+                    tokenizer,
+                    requested_model,
+                    rng,
+                    self_play=self_play,
+                    greedy=False,
+                    max_new_tokens=max_new_tokens,
+                    temperature=temperature,
+                )
             episodes.append((reward, turns, valid, self_play))
 
         rewards = [ep[0] for ep in episodes]
@@ -489,15 +938,36 @@ def main() -> None:
         )
         mean_rewards.append(mean_r)
 
+        all_turn_rewards = [
+            t.turn_reward for _r, ep_turns, _v, _sp in episodes for t in ep_turns if t.response_ids
+        ]
+        turn_mean = sum(all_turn_rewards) / len(all_turn_rewards) if all_turn_rewards else 0.0
+        turn_std = (
+            math.sqrt(sum((x - turn_mean) ** 2 for x in all_turn_rewards) / len(all_turn_rewards))
+            if all_turn_rewards
+            else 0.0
+        )
+
         model.train()
         optimizer.zero_grad(set_to_none=True)
         total_kl = 0.0
         turn_count = 0
+        total_turns_in_step = max(
+            1,
+            sum(1 for _r, ep_turns, _v, _sp in episodes for t in ep_turns if t.response_ids),
+        )
+        loss_denom = total_turns_in_step if is_cooperative else max(1, group_size * 2)
         for reward, turns, _valid, self_play in episodes:
             for turn in turns:
                 if not turn.response_ids:
                     continue
-                if self_play:
+                if is_cooperative:
+                    adv = (
+                        (turn.turn_reward - turn_mean) / (turn_std + 1e-6)
+                        if turn_std > 1e-6
+                        else (0.25 * turn.turn_reward)
+                    )
+                elif self_play:
                     adv = -1.5 if not turn.valid else (reward if turn.player_id == 0 else -reward)
                 else:
                     adv = (reward - opp_mean) / (opp_std + 1e-6) if opp_std > 1e-6 else (0.25 * reward)
@@ -506,7 +976,7 @@ def main() -> None:
                     with model.disable_adapter():
                         ref_logp = sequence_logprobs(model, turn.prompt_ids, turn.response_ids)
                 kl = (logp - ref_logp).mean()
-                loss = (-(adv * logp.mean()) + kl_beta * (kl ** 2)) / max(1, group_size * 2)
+                loss = (-(adv * logp.mean()) + kl_beta * (kl ** 2)) / loss_denom
                 loss.backward()
                 total_kl += float(kl.abs().item())
                 turn_count += 1
@@ -525,7 +995,7 @@ def main() -> None:
 
     model.eval()
     print(f"[env_rl] Evaluating post-RL on {eval_games} {environment} games...", flush=True)
-    post_rl_game = eval_liars_dice(model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
+    post_rl_game = eval_fn(model, tokenizer, requested_model, eval_games, max_new_tokens, seed=1000)
     print(f"[env_rl] Post-RL: {post_rl_game}", flush=True)
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)

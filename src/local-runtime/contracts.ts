@@ -194,7 +194,7 @@ export const adapterDatasetRlSchema = z.object({
 }).strict();
 
 export const adapterEnvironmentRlSchema = z.object({
-  environment: z.enum(["liars_dice"]),
+  environment: z.enum(["liars_dice", "hanabi"]),
   algorithm: z.literal("grpo").default("grpo"),
   steps: z.number().int().min(1).max(10_000).default(36),
   group_size: z.number().int().min(2).max(64).default(8),

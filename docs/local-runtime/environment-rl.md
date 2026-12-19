@@ -43,7 +43,9 @@ tt runs audit <run-id>
 
 ## Environment RL settings
 
-* `environment` (`"liars_dice"`): 2-player, 2-dice Liar's Dice (private hidden dice, escalating bids, bluffing, and Bayesian challenges).
+* `environment` (`"liars_dice"` | `"hanabi"`):
+  * `"liars_dice"`: 2-player, 2-dice competitive hidden-information Liar's Dice (private hidden dice, escalating bids, bluffing, and Bayesian challenges).
+  * `"hanabi"`: 2-player cooperative Mini-Hanabi (2 colors `R`/`B`, ranks `1–3`, 3-card hidden hands, 4 clue tokens, 3 life tokens, max score 6; tests cooperative theory-of-mind cluing and deduction).
 * `algorithm` (`"grpo"`): multi-turn group-relative policy optimization with a frozen-base KL penalty (`kl_beta`, default `0.02`).
 * `steps` (default `36`, range `1–10000`) & `group_size` (default `8`, range `2–64`): number of RL optimizer steps and episodes per step.
 * `self_play_ratio` (default `0.5`, range `0–1`): fraction of each step's episodes played as zero-sum self-play vs. the built-in Bayesian opponent.
