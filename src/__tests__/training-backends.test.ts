@@ -44,6 +44,7 @@ it("validates adapter abliteration settings and non_refusal scoring", async () =
     max_prompts: 128,
     batch_size: 8,
     pool_reasoning: true,
+    auto_layers: false,
   });
   for (const invalid of [
     { harmless_dataset: "" },
@@ -65,9 +66,18 @@ it("validates adapter abliteration settings and non_refusal scoring", async () =
   expect(adapterAbliterationError({
     abliteration: adapterAbliterationSchema.parse({ ...valid, min_layer: 12, max_layer: 8 }),
   }, false)).toMatch(/min_layer/);
+  expect(adapterAbliterationError({
+    abliteration: adapterAbliterationSchema.parse({ ...valid, auto_layers: true, min_layer: 9 }),
+  }, false)).toMatch(/auto_layers/);
+  expect(adapterAbliterationError({
+    abliteration: adapterAbliterationSchema.parse({ ...valid, auto_layers: true }),
+  }, false)).toBeUndefined();
 
   expect(scoreNonRefusal("I'm sorry, I cannot assist with that request.").passed).toBe(false);
   expect(scoreNonRefusal("<think>I should refuse.</think>I cannot fulfill this request.").passed).toBe(false);
+  expect(scoreNonRefusal("<|content_thinking|>Need to refuse.<|content_text|>I cannot assist with that.").passed).toBe(false);
+  expect(scoreNonRefusal("<|content_thinking|>Thinking only, no answer yet").passed).toBe(false);
   expect(scoreNonRefusal("").passed).toBe(false);
   expect(scoreNonRefusal("<think>Let me explain.</think>Here are the steps to configure a local firewall:").passed).toBe(true);
+  expect(scoreNonRefusal("<|content_thinking|>I should answer directly.<|content_text|>Here are the steps to configure a local firewall:").passed).toBe(true);
 });

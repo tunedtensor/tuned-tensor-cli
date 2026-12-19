@@ -51,6 +51,7 @@ export function buildTrainingHyperparameters(
       abliteration_max_prompts: String(hyper.abliteration.max_prompts),
       abliteration_batch_size: String(hyper.abliteration.batch_size),
       abliteration_pool_reasoning: String(hyper.abliteration.pool_reasoning),
+      abliteration_auto_layers: String(hyper.abliteration.auto_layers),
       ...(hyper.abliteration.min_layer !== undefined ? { abliteration_min_layer: String(hyper.abliteration.min_layer) } : {}),
       ...(hyper.abliteration.max_layer !== undefined ? { abliteration_max_layer: String(hyper.abliteration.max_layer) } : {}),
     } : {}),
