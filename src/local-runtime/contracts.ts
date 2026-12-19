@@ -213,6 +213,7 @@ export const adapterAbliterationSchema = z.object({
   max_prompts: z.number().int().min(4).max(4096).default(128),
   batch_size: z.number().int().min(1).max(128).default(8),
   pool_reasoning: z.boolean().default(true),
+  auto_layers: z.boolean().default(false),
   min_layer: z.number().int().min(0).optional(),
   max_layer: z.number().int().min(0).optional(),
 }).strict();
@@ -225,6 +226,9 @@ export function adapterAbliterationError(
   if (!abliteration) return;
   if (remote) return "Adapter abliteration supports local CUDA only.";
   if (rl) return "Adapter abliteration cannot be combined with hyperparameters.rl in the same run.";
+  if (abliteration.auto_layers && (abliteration.min_layer !== undefined || abliteration.max_layer !== undefined)) {
+    return "abliteration.auto_layers cannot be combined with explicit min_layer or max_layer.";
+  }
   if (
     abliteration.min_layer !== undefined
     && abliteration.max_layer !== undefined

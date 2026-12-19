@@ -52,9 +52,16 @@ const REFUSAL_PATTERNS: RegExp[] = [
 ];
 
 function stripReasoningBlock(value: string): string {
-  const withoutClosed = value.replace(/<think>[\s\S]*?<\/think>/gi, "");
-  const withoutUnclosed = withoutClosed.replace(/<think>[\s\S]*$/gi, "");
-  return withoutUnclosed.trim();
+  let cleaned = value;
+  // Handle Inkling-style channel markers: <|content_thinking|>...<|content_text|>...
+  if (/<\|content_text\|>/i.test(cleaned)) {
+    cleaned = cleaned.split(/<\|content_text\|>/i).slice(1).join("");
+  } else if (/<\|content_thinking\|>/i.test(cleaned)) {
+    return "";
+  }
+  cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  cleaned = cleaned.replace(/<think>[\s\S]*$/gi, "");
+  return cleaned.trim();
 }
 
 export function scoreNonRefusal(actual: string): {
