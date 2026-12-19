@@ -1,3 +1,5 @@
+import { MODEL_PROFILE_REGISTRY } from "./model-profiles.js";
+
 /** Bytes in one gibibyte. */
 export const GIB = 1024 ** 3;
 
@@ -26,29 +28,14 @@ export interface AdapterMemoryProfile {
   sparkClass: boolean;
 }
 
-export const ADAPTER_MEMORY_PROFILES: readonly AdapterMemoryProfile[] = [
-  {
-    id: "Qwen/Qwen3.5-2B",
-    diskBytes: gib(8),
-    inferenceBytes: gib(8),
-    trainBytes: gib(16),
-    sparkClass: false,
-  },
-  {
-    id: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
-    diskBytes: gib(80),
-    inferenceBytes: gib(80),
-    trainBytes: gib(96),
-    sparkClass: true,
-  },
-  {
-    id: "meta-models/Muse-Glimmer-30B",
-    diskBytes: gib(80),
-    inferenceBytes: gib(80),
-    trainBytes: gib(96),
-    sparkClass: true,
-  },
-];
+export const ADAPTER_MEMORY_PROFILES: readonly AdapterMemoryProfile[] =
+  MODEL_PROFILE_REGISTRY.certified_models.map((entry) => ({
+    id: entry.id,
+    diskBytes: gib(entry.memory_gib.disk),
+    inferenceBytes: gib(entry.memory_gib.inference),
+    trainBytes: gib(entry.memory_gib.train),
+    sparkClass: entry.memory_gib.spark_class,
+  }));
 
 export function adapterMemoryProfile(modelId: string): AdapterMemoryProfile | undefined {
   const normalized = modelId.trim().toLowerCase();

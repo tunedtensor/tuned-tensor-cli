@@ -19,8 +19,16 @@ const sources = {
 } as const;
 
 export async function workerFingerprint(worker: keyof typeof sources): Promise<string> {
-  const project = join(localRuntimePackageRoot(import.meta.url), "training", worker.split("/")[0]);
-  const files = ["../memory_guard.py", "pyproject.toml", "uv.lock", ...sources[worker].map(name => "src/" + name + ".py")];
+  const engine = worker.split("/")[0];
+  const project = join(localRuntimePackageRoot(import.meta.url), "training", engine);
+  const extraFiles = engine === "adapter" ? ["src/model_profiles.json"] : [];
+  const files = [
+    "../memory_guard.py",
+    "pyproject.toml",
+    "uv.lock",
+    ...extraFiles,
+    ...sources[worker].map(name => "src/" + name + ".py"),
+  ];
   const hashes = await Promise.all(files.map(async file =>
     [file, await sha256File(join(project, file))]));
   return createHash("sha256").update(JSON.stringify([worker, hashes])).digest("hex");

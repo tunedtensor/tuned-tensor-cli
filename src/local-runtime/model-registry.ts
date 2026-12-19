@@ -2,33 +2,37 @@ import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyTarGzipArchive } from "./artifacts.js";
+import {
+  MODEL_PROFILE_REGISTRY,
+  type CertifiedModelProfile,
+  type ModelLoader,
+} from "./model-profiles.js";
+
+export type { ModelLoader } from "./model-profiles.js";
+
+function certifiedRevision(modelId: string): string {
+  const entry = MODEL_PROFILE_REGISTRY.certified_models.find((item) => item.id === modelId);
+  if (!entry) throw new Error(`Missing certified model profile for ${modelId}`);
+  return entry.revision;
+}
 
 /**
  * Immutable Hugging Face revision reviewed and certified for Qwen/Qwen3.5-2B.
  * Prefetch, training, evaluation, and serving reject any different revision.
  */
-export const QWEN_3_5_2B_REVISION =
-  "15852e8c16360a2fea060d615a32b45270f8a8fc";
+export const QWEN_3_5_2B_REVISION = certifiedRevision("Qwen/Qwen3.5-2B");
 
 /**
  * Immutable Hugging Face revision reviewed and certified for Nemotron
  * 3.5 Lightning 30B-A3B-BF16 local fine-tuning. Prefetch, training,
  * evaluation, and serving reject any different revision.
  */
-export const NEMOTRON_BF16_REVISION =
-  "ce38b6ab8b252b4b8ee7165b4605e93191cafd73";
+export const NEMOTRON_BF16_REVISION = certifiedRevision(
+  "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+);
 
 /** Immutable Hugging Face revision reviewed and certified for Muse Glimmer. */
-export const MUSE_GLIMMER_BF16_REVISION =
-  "a4e59da52a7bc87ae7251dd5545c0dd437c44b68";
-
-/**
- * How the bundled text-only runtime loads a training model. Causal-LM
- * checkpoints load through AutoModelForCausalLM; multimodal checkpoints whose
- * text tower is not registered in the causal-LM auto mapping load through
- * AutoModelForImageTextToText instead.
- */
-export type ModelLoader = "causal_lm" | "image_text_to_text";
+export const MUSE_GLIMMER_BF16_REVISION = certifiedRevision("meta-models/Muse-Glimmer-30B");
 
 export interface TrainingModel {
   id: string;
@@ -47,84 +51,58 @@ export interface TrainingModel {
   gradientCheckpointing: boolean;
 }
 
-export const TRAINING_MODELS: TrainingModel[] = [
-  {
-    id: "Qwen/Qwen3.5-2B",
-    family: "qwen3_5",
-    defaultRevision: QWEN_3_5_2B_REVISION,
-    modelLoader: "causal_lm",
-    defaultLearningRate: 0.00001,
-    defaultPerDeviceBatchSize: 1,
-    defaultGradientAccumulationSteps: 8,
-    defaultLoraRank: 16,
-    defaultLoraAlpha: 32,
-    defaultLoraDropout: 0.05,
-    defaultMaxSeqLength: 2048,
-    loraTargetModules: "all-linear",
-    gradientCheckpointing: false,
-  },
-  {
-    id: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
-    family: "nemotron_h",
-    defaultRevision: NEMOTRON_BF16_REVISION,
-    modelLoader: "causal_lm",
-    defaultLearningRate: 0.00001,
-    defaultPerDeviceBatchSize: 1,
-    defaultGradientAccumulationSteps: 8,
-    defaultLoraRank: 16,
-    defaultLoraAlpha: 32,
-    defaultLoraDropout: 0.05,
-    defaultMaxSeqLength: 1024,
-    // Avoid one LoRA pair for every routed expert matrix. Adapt the shared
-    // attention (q/k/v/o) and Mamba input projections instead, keeping the
-    // adapter bounded. out_proj/conv1d are rejected by PEFT for Mamba models.
-    loraTargetModules: ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj"],
-    gradientCheckpointing: true,
-  },
-  {
-    id: "meta-models/Muse-Glimmer-30B",
-    family: "muse_glimmer",
-    defaultRevision: MUSE_GLIMMER_BF16_REVISION,
-    // Muse Glimmer is a vision-language model whose text tower is not exposed
-    // through the causal-LM auto mapping, so the bundled runtime loads the full
-    // conditional-generation checkpoint (vision tower frozen and unused) via
-    // AutoModelForImageTextToText for text-only SFT.
-    modelLoader: "image_text_to_text",
-    defaultLearningRate: 0.00001,
-    defaultPerDeviceBatchSize: 1,
-    defaultGradientAccumulationSteps: 8,
-    defaultLoraRank: 16,
-    defaultLoraAlpha: 32,
-    defaultLoraDropout: 0.05,
-    defaultMaxSeqLength: 2048,
-    loraTargetModules: "all-linear",
-    gradientCheckpointing: true,
-  },
-];
+function toTrainingModel(entry: CertifiedModelProfile): TrainingModel {
+  return {
+    id: entry.id,
+    family: entry.family,
+    defaultRevision: entry.revision,
+    modelLoader: entry.training.model_loader,
+    defaultLearningRate: entry.training.learning_rate,
+    defaultPerDeviceBatchSize: entry.training.per_device_batch_size,
+    defaultGradientAccumulationSteps: entry.training.gradient_accumulation_steps,
+    defaultLoraRank: entry.training.lora_rank,
+    defaultLoraAlpha: entry.training.lora_alpha,
+    defaultLoraDropout: entry.training.lora_dropout,
+    defaultMaxSeqLength: entry.training.max_seq_length,
+    loraTargetModules: Array.isArray(entry.training.lora_target_modules)
+      ? [...entry.training.lora_target_modules]
+      : entry.training.lora_target_modules,
+    gradientCheckpointing: entry.training.gradient_checkpointing,
+  };
+}
+
+export const TRAINING_MODELS: TrainingModel[] = MODEL_PROFILE_REGISTRY.certified_models.map(
+  toTrainingModel,
+);
 
 /** A Hugging Face model repository id such as `owner/name`. */
 const HUGGING_FACE_REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,95}\/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;
 
 /**
- * Conservative defaults for an uncertified Hugging Face causal LM. TT has not
+ * Conservative defaults for an uncertified Hugging Face model. TT has not
  * reviewed its architecture, weights or memory needs, so the run must pin an
  * immutable `hyperparameters.base_model_revision` and loads without remote
- * code. Users can still override the numeric defaults in the spec.
+ * code. The `auto` loader inspects `config.json` to select a matching family
+ * profile or transformers AutoModel class. Users can still override defaults
+ * in the spec.
  */
 function uncertifiedTrainingModel(id: string): TrainingModel {
+  const defaults = MODEL_PROFILE_REGISTRY.uncertified_defaults;
   return {
     id,
-    family: "uncertified",
-    modelLoader: "causal_lm",
-    defaultLearningRate: 0.0001,
-    defaultPerDeviceBatchSize: 1,
-    defaultGradientAccumulationSteps: 8,
-    defaultLoraRank: 16,
-    defaultLoraAlpha: 32,
-    defaultLoraDropout: 0.05,
-    defaultMaxSeqLength: 2048,
-    loraTargetModules: "all-linear",
-    gradientCheckpointing: true,
+    family: defaults.family,
+    modelLoader: defaults.model_loader,
+    defaultLearningRate: defaults.learning_rate,
+    defaultPerDeviceBatchSize: defaults.per_device_batch_size,
+    defaultGradientAccumulationSteps: defaults.gradient_accumulation_steps,
+    defaultLoraRank: defaults.lora_rank,
+    defaultLoraAlpha: defaults.lora_alpha,
+    defaultLoraDropout: defaults.lora_dropout,
+    defaultMaxSeqLength: defaults.max_seq_length,
+    loraTargetModules: Array.isArray(defaults.lora_target_modules)
+      ? [...defaults.lora_target_modules]
+      : defaults.lora_target_modules,
+    gradientCheckpointing: defaults.gradient_checkpointing,
   };
 }
 
@@ -199,75 +177,17 @@ export function resolveModelLoader(modelId: string): ModelLoader {
   return resolveTrainingModel(modelId).modelLoader;
 }
 
-const CERTIFIED_QWEN_TEXT_CONFIG = {
-  model_type: "qwen3_5_text",
-  hidden_size: 2048,
-  num_hidden_layers: 24,
-  num_attention_heads: 8,
-  num_key_value_heads: 2,
-  intermediate_size: 6144,
-  vocab_size: 248320,
-} as const;
-
-const CERTIFIED_MUSE_GLIMMER_TEXT_CONFIG = {
-  model_type: "muse_glimmer_text",
-  hidden_size: 6656,
-  num_hidden_layers: 52,
-  num_attention_heads: 32,
-  num_key_value_heads: 2,
-  intermediate_size: 19968,
-  vocab_size: 202048,
-} as const;
-
-const CERTIFIED_NEMOTRON_CONFIG = {
-  hidden_size: 2688,
-  num_hidden_layers: 52,
-  num_attention_heads: 32,
-  num_key_value_heads: 2,
-  intermediate_size: 1856,
-  vocab_size: 131072,
-  n_routed_experts: 128,
-  num_experts_per_tok: 6,
-  num_nextn_predict_layers: 1,
-  max_position_embeddings: 262144,
-} as const;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function hasArchitecture(config: Record<string, unknown>, architecture: string): boolean {
-  const architectures = config.architectures;
-  return Array.isArray(architectures) && architectures.includes(architecture);
-}
-
-/**
- * Reject a same-family snapshot that is not the certified text tower. Qwen3.5
- * and Muse Glimmer both expose the text tower through a repo-level config with
- * a `text_config` sub-object, so they share this check.
- */
-function assertCertifiedTextTowerConfig(
+function hasAnyArchitecture(
   config: Record<string, unknown>,
-  label: string,
-  certifiedModelId: string,
-  architecture: string,
-  certifiedTextConfig: Readonly<Record<string, unknown>>,
-): void {
-  if (!hasArchitecture(config, architecture)) {
-    throw new Error(`${label} is not the certified ${certifiedModelId} architecture.`);
-  }
-  const textConfig = config.text_config;
-  if (!isRecord(textConfig)) {
-    throw new Error(`${label} is not the certified ${certifiedModelId} architecture.`);
-  }
-  for (const [key, expected] of Object.entries(certifiedTextConfig)) {
-    if (textConfig[key] !== expected) {
-      throw new Error(
-        `${label} is not the certified ${certifiedModelId} architecture: `
-        + `text_config.${key} must be ${JSON.stringify(expected)}.`,
-      );
-    }
-  }
+  expectedArchitectures: readonly string[],
+): boolean {
+  const architectures = config.architectures;
+  return Array.isArray(architectures)
+    && expectedArchitectures.some((candidate) => architectures.includes(candidate));
 }
 
 /** Reject a same-family snapshot that is not the certified architecture. */
@@ -286,52 +206,40 @@ export function assertCertifiedBaseModelConfig(
     ? resolveTrainingModel(expectedModelId).family
     : undefined;
 
-  if (config.model_type === "qwen3_5") {
-    if (expectedFamily && expectedFamily !== "qwen3_5") {
-      throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
-    }
-    assertCertifiedTextTowerConfig(
-      config,
-      label,
-      "Qwen/Qwen3.5-2B",
-      "Qwen3_5ForConditionalGeneration",
-      CERTIFIED_QWEN_TEXT_CONFIG,
-    );
-    return;
-  }
-  if (config.model_type === "muse_glimmer") {
-    if (expectedFamily && expectedFamily !== "muse_glimmer") {
-      throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
-    }
-    assertCertifiedTextTowerConfig(
-      config,
-      label,
-      "meta-models/Muse-Glimmer-30B",
-      "MuseGlimmerForConditionalGeneration",
-      CERTIFIED_MUSE_GLIMMER_TEXT_CONFIG,
-    );
-    return;
-  }
-  if (
-    config.model_type === "nemotron_h"
-    && hasArchitecture(config, "NemotronHForCausalLM")
-  ) {
-    if (expectedFamily && expectedFamily !== "nemotron_h") {
-      throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
-    }
-    for (const [key, expected] of Object.entries(CERTIFIED_NEMOTRON_CONFIG)) {
-      if (config[key] !== expected) {
-        throw new Error(
-          `${label} is not the certified nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 architecture: `
-          + `${key} must be ${JSON.stringify(expected)}.`,
-        );
-      }
-    }
-    return;
-  }
-  throw new Error(
-    `${label} is not a certified TT base-model architecture.`,
+  const matched = MODEL_PROFILE_REGISTRY.certified_models.find(
+    (entry) => entry.config_contract.repo_model_type === config.model_type,
   );
+  if (!matched) {
+    throw new Error(`${label} is not a certified TT base-model architecture.`);
+  }
+  if (expectedFamily && expectedFamily !== matched.family) {
+    throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
+  }
+
+  const contract = matched.config_contract;
+  if (!hasAnyArchitecture(config, contract.architectures)) {
+    throw new Error(`${label} is not the certified ${matched.id} architecture.`);
+  }
+
+  let target: Record<string, unknown> = config;
+  let fieldPrefix = "";
+  if (contract.text_config_field) {
+    const nested = config[contract.text_config_field];
+    if (!isRecord(nested)) {
+      throw new Error(`${label} is not the certified ${matched.id} architecture.`);
+    }
+    target = nested;
+    fieldPrefix = `${contract.text_config_field}.`;
+  }
+
+  for (const [key, expected] of Object.entries(contract.expected_fields)) {
+    if (target[key] !== expected) {
+      throw new Error(
+        `${label} is not the certified ${matched.id} architecture: `
+        + `${fieldPrefix}${key} must be ${JSON.stringify(expected)}.`,
+      );
+    }
+  }
 }
 
 export interface ModelArtifactInspection {

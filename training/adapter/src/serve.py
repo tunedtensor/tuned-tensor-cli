@@ -15,6 +15,7 @@ from model_contract import (
     assert_certified_base_model_revision,
     assert_certified_model_config,
     is_certified_base_model,
+    serving_profile,
 )
 
 class BearerAuthMiddleware:
@@ -122,15 +123,12 @@ def build_vllm_args(
     if not is_certified_base_model(os.environ.get("TT_BASE_MODEL", "")):
         args += ["--load-format", "safetensors"]
     base = os.environ["TT_BASE_MODEL"]
-    # Upstream model-specific parsers, not a TT parser or model-size heuristic.
-    parser = {
-        "Qwen/Qwen3.5-2B": "qwen3_xml",
-        "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": "qwen3_coder",
-        "meta-models/Muse-Glimmer-30B": "muse_glimmer",
-    }.get(base)
+    # Upstream model-specific parsers resolved from the shared declarative registry.
+    profile = serving_profile(base)
+    parser = profile.get("tool_call_parser")
     if parser:
-        args += ["--enable-auto-tool-choice", "--tool-call-parser", parser]
-    if parser and base != "meta-models/Muse-Glimmer-30B":
+        args += ["--enable-auto-tool-choice", "--tool-call-parser", str(parser)]
+    if parser and profile.get("disable_thinking_on_serve"):
         args += ["--default-chat-template-kwargs", '{"enable_thinking":false}']
     if adapter_path:
         config = json.loads((Path(adapter_path) / "adapter_config.json").read_text())

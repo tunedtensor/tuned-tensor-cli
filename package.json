@@ -35,6 +35,7 @@
     "training/adapter/pyproject.toml",
     "training/adapter/uv.lock",
     "training/adapter/src/*.py",
+    "training/adapter/src/model_profiles.json",
     "training/serving/pyproject.toml",
     "training/serving/uv.lock",
     "training/foundation/pyproject.toml",

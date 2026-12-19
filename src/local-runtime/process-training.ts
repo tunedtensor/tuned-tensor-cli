@@ -26,9 +26,10 @@ export function buildTrainingHyperparameters(
 ): Record<string, string> {
   const model = resolveTrainingModel(request.spec_snapshot.base_model);
   const hyper = request.hyperparameters;
+  const loraTargets = hyper.lora_target_modules ?? model.loraTargetModules;
   return {
     base_model: model.id,
-    model_loader: model.modelLoader,
+    model_loader: hyper.model_loader ?? model.modelLoader,
     ...(options.baseModelRevision ? { base_model_revision: options.baseModelRevision } : {}),
     n_epochs: String(hyper.n_epochs),
     seed: String(hyper.seed ?? 42),
@@ -41,9 +42,9 @@ export function buildTrainingHyperparameters(
     lora_alpha: String(hyper.lora_alpha ?? model.defaultLoraAlpha),
     lora_dropout: String(hyper.lora_dropout ?? model.defaultLoraDropout),
     max_seq_length: String(hyper.max_seq_length ?? model.defaultMaxSeqLength),
-    lora_target_modules: Array.isArray(model.loraTargetModules)
-      ? model.loraTargetModules.join(",")
-      : model.loraTargetModules,
+    lora_target_modules: Array.isArray(loraTargets)
+      ? loraTargets.join(",")
+      : loraTargets,
     gradient_checkpointing: String(model.gradientCheckpointing),
     ...(hyper.abliteration ? {
       abliteration_harmless_dataset: hyper.abliteration.harmless_dataset,

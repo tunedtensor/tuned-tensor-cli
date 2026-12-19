@@ -11,8 +11,6 @@ from typing import Any
 import torch
 from peft import LoraConfig, get_peft_model
 from transformers import (
-    AutoModelForCausalLM,
-    AutoModelForImageTextToText,
     AutoTokenizer,
     set_seed,
 )
@@ -23,9 +21,11 @@ from model_contract import (
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
+    assert_supported_model_loader,
     chat_template_kwargs,
     check_weight_storage,
     cuda_model_load_device_map,
+    resolve_auto_model_class,
     uncertified_load_kwargs,
 )
 
@@ -423,8 +423,14 @@ def main() -> None:
     tokenizer.padding_side = "left"
 
     dtype = torch.bfloat16 if cuda["bf16_supported"] else torch.float16
-    loader = hp("model_loader", "causal_lm")
-    model_class = AutoModelForImageTextToText if loader == "image_text_to_text" else AutoModelForCausalLM
+    loader = str(hp("model_loader", "causal_lm"))
+    assert_supported_model_loader(loader, "The bundled abliteration worker")
+    _, model_class = resolve_auto_model_class(
+        loader,
+        model_source=model_source,
+        revision=hp("base_model_revision"),
+        model_id=requested_model,
+    )
     device_map = cuda_model_load_device_map(torch)
     model_kwargs: dict[str, Any] = {
         **source_kwargs,

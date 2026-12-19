@@ -7,7 +7,12 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from model_contract import assert_certified_base_model, assert_certified_base_model_revision
+from model_contract import (
+    assert_certified_base_model,
+    assert_certified_base_model_revision,
+    assert_supported_model_loader,
+    resolve_auto_model_class,
+)
 from prefetch import verify_snapshot
 
 
@@ -59,9 +64,8 @@ def resolve_base(adapter, base):
     if (base / "adapter_config.json").exists():
         raise ValueError("Expected the original base checkpoint, not another adapter.")
     check_snapshot(base, repo or "local/model")
-    loader = metrics.get("model_loader", "causal_lm")
-    if loader not in ("causal_lm", "image_text_to_text"):
-        raise ValueError("Unsupported adapter model_loader.")
+    loader = str(metrics.get("model_loader", "causal_lm"))
+    assert_supported_model_loader(loader, "The bundled quantizer")
     return base, loader
 
 
@@ -77,10 +81,10 @@ def load_adapter_weights(tuned, adapter, mapping):
 
 def merge_adapter(adapter, base, destination):
     from peft import PeftConfig, get_peft_model
-    from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
+    from transformers import AutoTokenizer
 
     base, loader_name = resolve_base(adapter, base)
-    loader = AutoModelForImageTextToText if loader_name == "image_text_to_text" else AutoModelForCausalLM
+    _, loader = resolve_auto_model_class(loader_name, model_source=str(base))
     model, info = loader.from_pretrained(base, local_files_only=True, trust_remote_code=False,
                                          use_safetensors=True, dtype="auto", output_loading_info=True)
     if info["missing_keys"]:

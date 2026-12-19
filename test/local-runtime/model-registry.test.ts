@@ -301,12 +301,12 @@ test("a LoRA artifact requires both adapter weights and configuration", async ()
   }
 });
 
-test("any Hugging Face repo trains as an uncertified causal LM only with a pinned revision", () => {
+test("any Hugging Face repo trains as an uncertified auto-resolved model only with a pinned revision", () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   const model = resolveTrainingModel(" mistralai/Mistral-7B-Instruct-v0.3 ");
   assert.equal(model.id, "mistralai/Mistral-7B-Instruct-v0.3");
   assert.equal(model.family, "uncertified");
-  assert.equal(model.modelLoader, "causal_lm");
+  assert.equal(model.modelLoader, "auto");
   assert.equal(model.defaultRevision, undefined);
   assert.equal(isCertifiedTrainingModel(model.id), false);
   assert.equal(isCertifiedTrainingModel("qwen/qwen3.5-2b"), true);

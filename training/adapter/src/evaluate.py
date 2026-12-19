@@ -16,9 +16,11 @@ from model_contract import (
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
+    assert_supported_model_loader,
     chat_template_kwargs,
     check_weight_storage,
     cuda_model_load_device_map,
+    resolve_auto_model_class,
     uncertified_load_kwargs,
 )
 
@@ -125,6 +127,7 @@ def format_prompt(
     system: str,
     prompt: str,
     base_model: str = CERTIFIED_BASE_MODEL,
+    model_config: Any = None,
 ) -> str:
     messages = [
         {"role": "system", "content": system},
@@ -135,7 +138,7 @@ def format_prompt(
             messages,
             tokenize=False,
             add_generation_prompt=True,
-            **chat_template_kwargs(base_model),
+            **chat_template_kwargs(base_model, config=model_config),
         )
     except Exception as exc:
         raise ValueError(f"Model chat-template rendering failed: {exc}") from exc
@@ -205,10 +208,11 @@ def load_text_model(
     if device == "cuda":
         model_kwargs["device_map"] = cuda_model_load_device_map(torch)
 
-    model_class = (
-        AutoModelForImageTextToText
-        if model_loader == "image_text_to_text"
-        else AutoModelForCausalLM
+    _, model_class = resolve_auto_model_class(
+        model_loader,
+        model_source=model_source,
+        revision=revision,
+        model_id=base_model,
     )
     model = model_class.from_pretrained(model_source, **model_kwargs)
     assert_certified_model_config(model.config, expected_model_id=base_model)
@@ -241,7 +245,8 @@ def generate_text_batch(
 ) -> list[dict[str, Any]]:
     if any(example.get("input_assets") for example in examples):
         raise ValueError("The bundled SFT evaluator is text-only and does not accept input_assets")
-    formatted = [format_prompt(tokenizer, system, str(example["input"]), base_model)
+    model_config = getattr(model, "config", None)
+    formatted = [format_prompt(tokenizer, system, str(example["input"]), base_model, model_config=model_config)
                  for example in examples]
     inputs = tokenizer(formatted, return_tensors="pt", padding=True, add_special_tokens=False)
     target_device = next(model.parameters()).device
@@ -381,11 +386,7 @@ def main() -> None:
     if payload.get("protocol_version") != 3:
         raise ValueError("Unsupported inference protocol; expected protocol_version 3")
     model_loader = str(payload.get("model_loader") or "causal_lm")
-    if model_loader not in ("causal_lm", "image_text_to_text"):
-        raise ValueError(
-            f"The bundled evaluator does not support model_loader={model_loader!r}; "
-            "expected causal_lm or image_text_to_text"
-        )
+    assert_supported_model_loader(model_loader, "The bundled evaluator")
     configure_hugging_face_cache(payload.get("model_cache"))
     emit_progress("initializing", 0, len(payload.get("examples", [])), payload.get("batch_size", 4))
     import_runtime_dependencies()

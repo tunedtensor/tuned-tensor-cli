@@ -57,7 +57,7 @@ class TrainingSeedTests(unittest.TestCase):
                 reset_peak_memory_stats=Mock(), max_memory_allocated=lambda: 100, max_memory_reserved=lambda: 200)),
             create_model_and_tokenizer=load_model, apply_lora=lora,
             AssistantOnlyDataset=Mock(), AssistantOnlyCollator=Mock(),
-            chat_template_kwargs=lambda _: {}, CERTIFIED_BASE_MODEL="fixture/model",
+            chat_template_kwargs=lambda *_args, **_kwargs: {}, CERTIFIED_BASE_MODEL="fixture/model",
             OUTPUT_DIR=Path(self.enterContext(TemporaryDirectory())), os=SimpleNamespace(environ={}),
             RecoveryCallback=Mock(), TrainingArguments=training_args,
             Trainer=trainer, MODEL_DIR="unused",

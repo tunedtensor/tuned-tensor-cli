@@ -12,8 +12,6 @@ from peft import LoraConfig, get_peft_model
 from torch.nn.utils.rnn import pad_sequence
 from torch.utils.data import Dataset
 from transformers import (
-    AutoModelForCausalLM,
-    AutoModelForImageTextToText,
     AutoTokenizer,
     Trainer,
     TrainerCallback,
@@ -27,10 +25,12 @@ from model_contract import (
     assert_certified_base_model,
     assert_certified_base_model_revision,
     assert_certified_model_config,
+    assert_supported_model_loader,
     chat_template_kwargs,
     check_weight_storage,
     cuda_model_load_device_map,
     parse_lora_target_modules,
+    resolve_auto_model_class,
     uncertified_load_kwargs,
 )
 from sft_data import IGNORE_INDEX, build_assistant_only_example
@@ -89,12 +89,8 @@ def assert_certified_request() -> None:
         "Training base model revision",
         local_source=Path(resolve_model_source()).is_dir(),
     )
-    loader = hp("model_loader", "causal_lm")
-    if loader not in ("causal_lm", "image_text_to_text"):
-        raise ValueError(
-            f"The bundled trainer does not support model_loader={loader!r}; "
-            "expected causal_lm or image_text_to_text"
-        )
+    loader = str(hp("model_loader", "causal_lm"))
+    assert_supported_model_loader(loader, "The bundled trainer")
 def require_cuda() -> dict[str, Any]:
     if not torch.cuda.is_available():
         raise RuntimeError(
@@ -212,13 +208,11 @@ def create_model_and_tokenizer(model_source: str) -> tuple[Any, Any, torch.dtype
         )
 
     dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-    # Multimodal checkpoints whose text tower is not registered in the
-    # causal-LM auto mapping (e.g. Muse Glimmer) load through
-    # AutoModelForImageTextToText; the vision tower stays frozen and unused.
-    model_class = (
-        AutoModelForImageTextToText
-        if hp("model_loader", "causal_lm") == "image_text_to_text"
-        else AutoModelForCausalLM
+    _, model_class = resolve_auto_model_class(
+        str(hp("model_loader", "causal_lm")),
+        model_source=model_source,
+        revision=hp("base_model_revision"),
+        model_id=str(hp("base_model", CERTIFIED_BASE_MODEL)),
     )
     load_device_map = cuda_model_load_device_map(torch)
     model = model_class.from_pretrained(
@@ -302,11 +296,15 @@ def run_training(rows: list[dict[str, Any]], model_source: str, guard: MemoryGua
     if str(hp("gradient_checkpointing", "false")).lower() == "true":
         model.enable_input_require_grads()
         model.gradient_checkpointing_enable()
+    template_kwargs = chat_template_kwargs(
+        str(hp("base_model", CERTIFIED_BASE_MODEL)),
+        config=model.config,
+    )
     dataset = AssistantOnlyDataset(
         rows,
         tokenizer,
         max_length=hp_int("max_seq_length", 2048),
-        chat_template_kwargs=chat_template_kwargs(str(hp("base_model", CERTIFIED_BASE_MODEL))),
+        chat_template_kwargs=template_kwargs,
     )
     collator = AssistantOnlyCollator(tokenizer.pad_token_id)
 

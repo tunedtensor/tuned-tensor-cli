@@ -3,6 +3,7 @@ import { z } from "zod";
 import { pipelineDocumentSchema, isFoundationPipeline, parsePipeline } from "@tuned-tensor/pipeline-contract";
 import { DEFAULT_ARTIFACT_ROOT } from "../paths.js";
 import { canonicalizeTrainingModel, isCertifiedTrainingModel, uncertifiedRevisionError } from "./model-registry.js";
+import { loraTargetModulesSchema, modelLoaderSchema } from "./model-profiles.js";
 import { DECISION_MODELS, canonicalizeDecisionModel, isDecisionModel } from "./decision-models.js";
 
 /**
@@ -253,6 +254,10 @@ export const fineTuneHyperparametersSchema = z.object({
   max_eval_examples: z.number().int().min(1).optional(),
   /** Immutable Hugging Face commit used by every stage of the run. */
   base_model_revision: baseModelRevisionSchema.optional(),
+  /** Optional model loader override for uncertified or newly released architectures. */
+  model_loader: modelLoaderSchema.optional(),
+  /** Optional LoRA target module override (`"all-linear"` or explicit module names). */
+  lora_target_modules: loraTargetModulesSchema.optional(),
 }).strict();
 
 /** Uncertified base models must pin the exact Hugging Face commit they train. */

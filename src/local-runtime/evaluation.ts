@@ -31,7 +31,7 @@ import {
   minimalMachineLearningEnvironment,
   withOfflineHuggingFaceCacheEnvironment,
 } from "./huggingface-cache.js";
-import { defaultBaseModelRevision, resolveModelLoader, resolveRequestedBaseModelRevision } from "./model-registry.js";
+import { defaultBaseModelRevision, resolveModelLoader, resolveRequestedBaseModelRevision, type ModelLoader } from "./model-registry.js";
 
 function normalize(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
@@ -402,6 +402,7 @@ async function runTransformersInference(args: {
   baseModelId: string;
   modelSource: string;
   baseModelRevision?: string;
+  modelLoader?: ModelLoader;
   adapterPath?: string;
   sourceFingerprint?: string;
   checkpointPath?: string;
@@ -426,7 +427,7 @@ async function runTransformersInference(args: {
     base_model: args.baseModelId,
     model_source: args.modelSource,
     base_model_revision: args.baseModelRevision,
-    model_loader: resolveModelLoader(args.baseModelId),
+    model_loader: args.modelLoader ?? resolveModelLoader(args.baseModelId),
     adapter_path: fileUriToPath(args.adapterPath),
     system: args.system,
     examples: args.examples.map((example, index) => ({
@@ -634,12 +635,13 @@ export function baselineCacheKey(args: {
   packageVersion: string;
   workerSha256: string;
   baseModelId: string;
+  modelLoader?: ModelLoader;
 }): string {
   return createHash("sha256").update(JSON.stringify({
     v: 8,
     worker_sha256: args.workerSha256,
     base_model: args.baseModelId,
-    model_loader: resolveModelLoader(args.baseModelId),
+    model_loader: args.modelLoader ?? resolveModelLoader(args.baseModelId),
     inference_protocol_version: INFERENCE_PROTOCOL_VERSION,
     package_version: args.packageVersion,
     model_id: args.modelId,
@@ -788,6 +790,7 @@ export async function evaluateExamples(args: {
   baseModelId?: string;
   modelSource?: string;
   baseModelRevision?: string;
+  modelLoader?: ModelLoader;
   sourceFingerprint?: string;
   adapterPath?: string;
   examples: BehaviorSpecExample[];
@@ -843,6 +846,7 @@ export async function evaluateExamples(args: {
         evalSampleSeed,
         config: args.config,
         packageVersion: await packageVersion(),
+        modelLoader: args.modelLoader,
       })
     : null;
   const cachePath = cacheKey && baselineCachePath(args.config, cacheKey);
@@ -879,6 +883,7 @@ export async function evaluateExamples(args: {
         baseModelId,
         modelSource: args.modelSource ?? args.modelId,
         baseModelRevision,
+        modelLoader: args.modelLoader,
         adapterPath: args.adapterPath,
         sourceFingerprint: args.sourceFingerprint,
         ...(cachePath ? { checkpointPath: `${cachePath}.checkpoint.json` } : {}),

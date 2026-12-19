@@ -1299,6 +1299,7 @@ async function runBaselineStage(args: {
     baseModelRevision: args.config.paths.baseModel
       ? undefined
       : args.prepared.metadata.base_model_revision ?? undefined,
+    modelLoader: args.prepared.request.hyperparameters.model_loader,
     sourceFingerprint: args.prepared.metadata.base_model_fingerprint ?? undefined,
     examples: args.prepared.examples,
     system: args.prepared.system,
@@ -1331,6 +1332,7 @@ async function runBaselineStage(args: {
       baseModelRevision: args.config.paths.baseModel
         ? undefined
         : args.prepared.metadata.base_model_revision ?? undefined,
+      modelLoader: args.prepared.request.hyperparameters.model_loader,
       sourceFingerprint: args.prepared.metadata.base_model_fingerprint ?? undefined,
       examples: args.prepared.generalRegression.examples,
       system: args.prepared.generalRegression.system,
@@ -1524,6 +1526,7 @@ async function runCandidateStage(args: {
     baseModelRevision: args.config.paths.baseModel
       ? undefined
       : args.prepared.metadata.base_model_revision ?? undefined,
+    modelLoader: args.prepared.request.hyperparameters.model_loader,
     adapterPath,
     sourceFingerprint: args.prepared.metadata.base_model_fingerprint ?? undefined,
     examples: args.prepared.examples,
@@ -1562,6 +1565,7 @@ async function runCandidateStage(args: {
       baseModelRevision: args.config.paths.baseModel
         ? undefined
         : args.prepared.metadata.base_model_revision ?? undefined,
+      modelLoader: args.prepared.request.hyperparameters.model_loader,
       adapterPath: modelArtifact,
       sourceFingerprint: args.prepared.metadata.base_model_fingerprint ?? undefined,
       examples: args.prepared.generalRegression.examples,
