@@ -185,14 +185,35 @@ export const datasetSourceSchema = z.object({
   }).strict(),
 }).strict();
 
-export const adapterRlSchema = z.object({
+export const adapterDatasetRlSchema = z.object({
   algorithm: z.literal("reinforce").default("reinforce"),
   reward: z.enum(["numeric_accuracy", "exact_match"]),
   steps: z.number().int().min(1).max(10_000),
   learning_rate: z.number().positive().max(0.001).default(0.00001),
   max_new_tokens: z.number().int().min(1).max(256).default(32),
 }).strict();
+
+export const adapterEnvironmentRlSchema = z.object({
+  environment: z.enum(["liars_dice"]),
+  algorithm: z.literal("grpo").default("grpo"),
+  steps: z.number().int().min(1).max(10_000).default(36),
+  group_size: z.number().int().min(2).max(64).default(8),
+  learning_rate: z.number().positive().max(0.001).default(0.00002),
+  kl_beta: z.number().min(0).max(1).default(0.02),
+  max_new_tokens: z.number().int().min(16).max(512).default(64),
+  temperature: z.number().positive().max(2).default(0.8),
+  self_play_ratio: z.number().min(0).max(1).default(0.5),
+  eval_games: z.number().int().min(4).max(1000).default(50),
+}).strict();
+
+export const adapterRlSchema = z.union([adapterDatasetRlSchema, adapterEnvironmentRlSchema]);
+export type AdapterDatasetRl = z.infer<typeof adapterDatasetRlSchema>;
+export type AdapterEnvironmentRl = z.infer<typeof adapterEnvironmentRlSchema>;
 export type AdapterRl = z.infer<typeof adapterRlSchema>;
+
+export function isEnvironmentRl(rl: AdapterRl | undefined): rl is AdapterEnvironmentRl {
+  return Boolean(rl && "environment" in rl);
+}
 
 export function adapterRlError(
   { rl, max_seq_length }: { rl?: AdapterRl; max_seq_length?: number },
@@ -201,6 +222,7 @@ export function adapterRlError(
   if (!rl) return;
   if (remote) return "Adapter RL supports local CUDA only.";
   if (rl.max_new_tokens >= (max_seq_length ?? 2048)) return "RL max_new_tokens must be below max_seq_length.";
+  if (isEnvironmentRl(rl)) return;
   const valid = rl.reward === "numeric_accuracy"
     ? (value: string) => /^[+-]?[0-9]+(?:\.[0-9]+)?$/.test(value.trim())
     : (value: string) => !!value.trim();

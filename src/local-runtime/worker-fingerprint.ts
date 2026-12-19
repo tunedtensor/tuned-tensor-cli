@@ -9,6 +9,7 @@ const sources = {
   "adapter/rl": ["rl", "reinforcement", "train", "evaluate", "model_contract", "sft_data"],
   "adapter/train": ["train", "model_contract", "sft_data"],
   "adapter/abliterate": ["abliterate", "model_contract"],
+  "adapter/env_rl": ["env_rl", "model_contract"],
   "decision/train": ["train", "common"],
   "adapter/evaluate": ["evaluate", "model_contract"],
   "foundation/tokenize": ["train_tokenizer", "common", "data"],

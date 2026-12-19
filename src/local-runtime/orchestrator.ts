@@ -28,6 +28,7 @@ import {
   adapterAbliterationError,
   adapterRlError,
   fineTuneRunRequestSchema,
+  isEnvironmentRl,
   localRunnerConfigSchema,
   runProvenanceSchema,
   runReportSchema,
@@ -226,7 +227,7 @@ interface StageMetadata {
 }
 
 interface AdapterTrainers {
-  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration">;
+  trainer?: ResolvedTrainer<"adapter"> | ResolvedTrainer<"adapterAbliteration"> | ResolvedTrainer<"adapterEnvRl">;
   reinforcement?: ResolvedTrainer<"adapterRl">;
 }
 
@@ -1869,14 +1870,19 @@ export async function runLocalPipeline(input: {
     }
     input = { ...input, request };
   }
+  const envRl = isEnvironmentRl(input.request.hyperparameters.rl);
   const trainer = pipeline.steps.some(step => step.uses === "train")
     ? await resolveTrainer(
-        input.request.hyperparameters.abliteration ? "adapterAbliteration" : "adapter",
+        envRl
+          ? "adapterEnvRl"
+          : input.request.hyperparameters.abliteration
+            ? "adapterAbliteration"
+            : "adapter",
         input.trainers,
         !!input.config.gpu,
       )
     : undefined;
-  const reinforcement = trainer && input.request.hyperparameters.rl && !input.config.dryRun
+  const reinforcement = trainer && input.request.hyperparameters.rl && !envRl && !input.config.dryRun
     ? await resolveTrainer("adapterRl", input.trainers) : undefined;
   const startedPerf = performance.now();
   const startedAt = new Date().toISOString();

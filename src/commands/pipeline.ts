@@ -97,7 +97,13 @@ function outputPlan(plan: ExecutionPlan & { spec?: { path: string; sha256: strin
   if (plan.gpu) console.log(`GPU processes: AWS instance ${plan.gpu.instanceId}. Orchestration stays local.`);
   if (identity) console.log(`Behavior spec: ${identity.path} (sha256 ${identity.sha256})`);
   const rl = plan.adapter_rl;
-  if (rl) console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
+  if (rl) {
+    if ("environment" in rl) {
+      console.log(`Environment RL: ${rl.environment} (${rl.algorithm}, ${rl.steps} steps x ${rl.group_size} episodes, self-play ${Math.round(rl.self_play_ratio * 100)}%).`);
+    } else {
+      console.log(`After supervised training: ${rl.steps} ${rl.algorithm} steps with ${rl.reward} reward.`);
+    }
+  }
   const ab = plan.adapter_abliteration;
   if (ab) {
     const layers = ab.auto_layers
