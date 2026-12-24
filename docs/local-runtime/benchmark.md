@@ -1,15 +1,14 @@
 # Multiple-choice logprob benchmarks (`tt benchmark`)
 
-Run fast batched last-token logprob benchmarks on any local base model and/or PEFT LoRA adapter (directory or `model.tar.gz` archive).
+Run fast batched last-token logprob benchmarks on any local base model and/or PEFT LoRA adapter (directory or `model.tar.gz` archive). Built-in benchmark datasets are **automatically downloaded from Hugging Face and cached in `~/.tuned-tensor/benchmarks`** on first use (pass `--benchmarks-dir <path>` to use a custom folder, or `--no-download` to stay strictly offline).
 
 ## Standalone CLI
 
 ```sh
-# Tier-1 fast gate: tinyBenchmarks (100 curated anchor items per suite, ~10-100x faster)
+# Zero-setup Tier-1 fast gate: tinyBenchmarks (auto-downloads & caches on first run)
 tt benchmark \
   --model Qwen/Qwen3.5-2B \
-  --suites tiny \
-  --benchmarks-dir ./benchmarks
+  --suites tiny
 
 # Fluid adaptive subset (IRT / Computerized Adaptive Testing with early stopping on SE)
 tt benchmark \
@@ -18,8 +17,7 @@ tt benchmark \
   --strategy adaptive \
   --min-examples 32 \
   --max-examples 100 \
-  --target-se 0.25 \
-  --benchmarks-dir ./benchmarks
+  --target-se 0.25
 
 # Compare frozen base model vs. a trained LoRA adapter in one GPU load
 tt benchmark \
@@ -27,11 +25,10 @@ tt benchmark \
   --adapter ./path/to/model.tar.gz \
   --compare \
   --suites tiny,finance \
-  --benchmarks-dir ./benchmarks \
   --output ./benchmark-report.json
 ```
 
-Built-in suite names & aliases (auto-loaded from `--benchmarks-dir`):
+Built-in suite names & aliases (auto-downloaded to `~/.tuned-tensor/benchmarks` or loaded from `--benchmarks-dir`):
 - `tiny` → Tier-1 `tinyBenchmarks` (Polo et al., ICML 2024): `tiny_mmlu`, `tiny_arc`, `tiny_winogrande`, `tiny_hellaswag` (100 curated anchor items each, scored with official anchor-point weights to estimate full-benchmark accuracy)
 - `mmlu` → full 57-subject MMLU (`mmlu/test.jsonl`)
 - `finance` → `finance_phrasebank` (`fin_phrasebank_2/data.jsonl`), `finance_mmlu_econ` (`mmlu/test.jsonl`, 7 finance/economics subjects)

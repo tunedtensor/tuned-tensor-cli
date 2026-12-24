@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { benchmarkReportSchema, type BenchmarkReport, type BenchmarkStrategy } from "./contracts.js";
+import { ensureBenchmarkDatasets } from "./benchmark-datasets.js";
 import {
   minimalMachineLearningEnvironment,
   withOfflineHuggingFaceCacheEnvironment,
@@ -20,6 +21,8 @@ export interface LocalBenchmarkOptions {
   compare?: boolean;
   suites: string[];
   benchmarksDir?: string;
+  autoDownload?: boolean;
+  onProgress?: (message: string) => void;
   strategy?: BenchmarkStrategy;
   minExamples?: number;
   maxExamples?: number;
@@ -46,9 +49,18 @@ export async function runLocalBenchmark(options: LocalBenchmarkOptions): Promise
     ? resolve(cwd, options.logPath)
     : join(tempDir!, "benchmark.log");
 
+  const { benchmarksDir } = await ensureBenchmarkDatasets({
+    suites: options.suites,
+    benchmarksDir: options.benchmarksDir,
+    cwd,
+    autoDownload: options.autoDownload,
+    onProgress: options.onProgress,
+  });
+
   const args = [
     "--model", resolvedModel.id,
     "--suites", options.suites.join(","),
+    "--benchmarks-dir", benchmarksDir,
     "--batch-size", String(options.batchSize ?? 16),
     "--seed", String(options.seed ?? 42),
     "--output", outputPath,
@@ -56,7 +68,6 @@ export async function runLocalBenchmark(options: LocalBenchmarkOptions): Promise
   if (revision) args.push("--revision", revision);
   if (options.adapter) args.push("--adapter", resolve(cwd, options.adapter));
   if (options.compare) args.push("--compare");
-  if (options.benchmarksDir) args.push("--benchmarks-dir", resolve(cwd, options.benchmarksDir));
   if (options.strategy) args.push("--strategy", options.strategy);
   if (options.minExamples !== undefined) args.push("--min-examples", String(options.minExamples));
   if (options.maxExamples !== undefined) args.push("--max-examples", String(options.maxExamples));

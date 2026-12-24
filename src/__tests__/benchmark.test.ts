@@ -1,9 +1,11 @@
 import { expect, it } from "vitest";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parquetWriteBuffer } from "hyparquet-writer";
 import { benchmarkReportSchema, evaluationConfigSchema } from "../local-runtime/contracts.js";
 import { formatBenchmarkTable } from "../local-runtime/benchmark-runner.js";
+import { ensureBenchmarkDatasets } from "../local-runtime/benchmark-datasets.js";
 import { COMMAND_CATALOG } from "../command-catalog.js";
 import { prepareCommand } from "../agent-command-action.js";
 
@@ -133,5 +135,69 @@ it("exposes benchmark with tiny and adaptive flags to agent catalog and prepare_
     expect(prepared.data.request.args).toContain("adaptive");
   } finally {
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+it("auto-downloads built-in benchmarks to default TT cache dir, reuses cache, and respects --no-download", async () => {
+  const ttHome = await mkdtemp(join(tmpdir(), "tt-bench-cache-"));
+  try {
+    const parquetBuf = parquetWriteBuffer({
+      columnData: [
+        { name: "sentence", data: ["Revenue rose 20%.", "Losses widened."], type: "STRING" },
+        { name: "label", data: [2n, 0n], type: "INT64" },
+      ],
+    });
+    const fetchCalls: string[] = [];
+    const mockFetch = (async (input: string | URL) => {
+      const url = String(input);
+      fetchCalls.push(url);
+      if (url.endsWith("/parquet/default/train")) {
+        return new Response(JSON.stringify(["https://example.test/0.parquet"]), { status: 200 });
+      }
+      if (url === "https://example.test/0.parquet") {
+        return new Response(parquetBuf, { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    // 1. Offline mode fails clearly before download
+    await expect(ensureBenchmarkDatasets({
+      suites: ["finance_phrasebank"],
+      autoDownload: false,
+      env: { TUNED_TENSOR_HOME: ttHome },
+      fetchImpl: mockFetch,
+    })).rejects.toThrow(/not cached/);
+    expect(fetchCalls).toHaveLength(0);
+
+    // 2. Auto-download fetches Parquet, converts BigInt -> Number, and caches JSONL
+    const first = await ensureBenchmarkDatasets({
+      suites: ["finance_phrasebank"],
+      env: { TUNED_TENSOR_HOME: ttHome },
+      fetchImpl: mockFetch,
+    });
+    expect(first.benchmarksDir).toBe(join(ttHome, "benchmarks"));
+    expect(first.downloaded).toEqual(["finance_phrasebank"]);
+    expect(first.cached).toEqual([]);
+    expect(fetchCalls).toHaveLength(2);
+
+    const cachedFile = await readFile(join(ttHome, "benchmarks", "fin_phrasebank_2", "data.jsonl"), "utf8");
+    const rows = cachedFile.trim().split("\n").map(line => JSON.parse(line));
+    expect(rows).toEqual([
+      { sentence: "Revenue rose 20%.", label: 2 },
+      { sentence: "Losses widened.", label: 0 },
+    ]);
+
+    // 3. Second call reuses cache with zero network requests even with autoDownload=false
+    const second = await ensureBenchmarkDatasets({
+      suites: ["finance_phrasebank"],
+      autoDownload: false,
+      env: { TUNED_TENSOR_HOME: ttHome },
+      fetchImpl: mockFetch,
+    });
+    expect(second.downloaded).toEqual([]);
+    expect(second.cached).toEqual(["finance_phrasebank"]);
+    expect(fetchCalls).toHaveLength(2);
+  } finally {
+    await rm(ttHome, { recursive: true, force: true });
   }
 });
