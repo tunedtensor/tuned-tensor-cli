@@ -17,6 +17,10 @@ import numpy as np
 import torch
 from peft import PeftModel
 from transformers import AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer
+try:
+    from transformers import AutoModelForMultimodalLM
+except ImportError:
+    AutoModelForMultimodalLM = None  # type: ignore[assignment]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from memory_guard import MemoryGuard  # noqa: E402
@@ -322,6 +326,34 @@ def load_suite_items(
     return bundle.system, bundle.items
 
 
+def _format_mc_chat_prompt(tokenizer: Any, system: str, prompt: str) -> str:
+    msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    # Disable thinking/reasoning preambles for last-token MC logprob scoring when supported.
+    for extra_kwargs in (
+        {"enable_thinking": False, "reasoning_effort": "none"},
+        {"enable_thinking": False},
+        {"reasoning_effort": "none"},
+        {},
+    ):
+        try:
+            text = tokenizer.apply_chat_template(
+                msgs,
+                tokenize=False,
+                add_generation_prompt=True,
+                **extra_kwargs,
+            )
+            break
+        except TypeError:
+            continue
+    else:
+        text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
+
+    # Inkling-2 chat template omits the assistant text prefix when add_generation_prompt=True
+    if "<|message_user|>" in text and text.endswith("<|end_message|>"):
+        text += "<|message_model|><|content_text|>"
+    return text
+
+
 def score_mc_batch(
     model: Any,
     tokenizer: Any,
@@ -329,10 +361,7 @@ def score_mc_batch(
     system: str,
     target_device: Any,
 ) -> list[int]:
-    texts = []
-    for prompt, _, _ in batch:
-        msgs = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-        texts.append(tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True))
+    texts = [_format_mc_chat_prompt(tokenizer, system, prompt) for prompt, _, _ in batch]
     enc = tokenizer(
         texts,
         return_tensors="pt",
@@ -533,10 +562,20 @@ def main() -> None:
         "dtype": dtype,
         **({"device_map": device_map} if device_map is not None else {}),
     }
-    try:
-        base_model = AutoModelForCausalLM.from_pretrained(args.model, **model_kwargs)
-    except ValueError:
-        base_model = AutoModelForImageTextToText.from_pretrained(args.model, **model_kwargs)
+    base_model = None
+    loaders = [AutoModelForCausalLM, AutoModelForImageTextToText]
+    if AutoModelForMultimodalLM is not None:
+        loaders.append(AutoModelForMultimodalLM)
+    last_err: Exception | None = None
+    for loader in loaders:
+        try:
+            base_model = loader.from_pretrained(args.model, **model_kwargs)
+            break
+        except ValueError as err:
+            last_err = err
+    if base_model is None:
+        assert last_err is not None
+        raise last_err
     assert_certified_model_config(base_model.config, expected_model_id=args.model)
     if device_map is None:
         base_model = base_model.to("cuda")

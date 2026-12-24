@@ -164,6 +164,24 @@ class BenchmarkUnitTests(unittest.TestCase):
             self.assertIsNotNone(bundle.irt_b)
             self.assertEqual(len(bundle.items), 20)
 
+    def test_format_mc_chat_prompt_disables_thinking_and_handles_inkling(self) -> None:
+        class QwenLikeTok:
+            def apply_chat_template(self, msgs, *, tokenize=False, add_generation_prompt=True, enable_thinking=True):
+                return "NO_THINK" if not enable_thinking else "WITH_THINK"
+
+        self.assertEqual(
+            benchmark._format_mc_chat_prompt(QwenLikeTok(), "sys", "q"),
+            "NO_THINK",
+        )
+
+        class InklingLikeTok:
+            def apply_chat_template(self, msgs, *, tokenize=False, add_generation_prompt=True, reasoning_effort="high"):
+                return f"eff={reasoning_effort}<|message_user|>q<|end_message|>"
+
+        formatted = benchmark._format_mc_chat_prompt(InklingLikeTok(), "sys", "q")
+        self.assertIn("eff=none", formatted)
+        self.assertTrue(formatted.endswith("<|message_model|><|content_text|>"))
+
 
 if __name__ == "__main__":
     unittest.main()
