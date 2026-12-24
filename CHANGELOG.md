@@ -2,6 +2,35 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-24
+
+### Added
+
+- Add `tt benchmark` and `evaluation.benchmarks` pipeline integration for fast
+  batched last-token multiple-choice logprob evaluation on local base models,
+  exported model directories, and PEFT LoRA adapters (`--compare`). See the
+  [benchmark guide](docs/local-runtime/benchmark.md).
+- Add Tier-1 `tinyBenchmarks` support (`--suites tiny`: `tiny_mmlu`, `tiny_arc`,
+  `tiny_winogrande`, `tiny_hellaswag`) with bundled offline anchor weights, plus
+  native Fluid Adaptive IRT/CAT subsets (`--strategy adaptive`, `--min-examples`,
+  `--target-se`) and TT agent integration (`prepare_tt_command`,
+  `describe_pipeline`, `inspect_local_run`).
+- Auto-download and atomically cache built-in benchmark datasets from Hugging Face
+  into `~/.tuned-tensor/benchmarks` on first run, with `--no-download` for
+  strictly offline execution.
+- Extend `hyperparameters.rl` with multi-turn environment RL (GRPO) supporting
+  Liar's Dice and 2-player Mini-Hanabi with per-turn credit assignment and
+  frozen-base KL regularization.
+- Add per-layer refusal profiling, `auto_layers` selection, and broader
+  reasoning/writer architecture support to the abliteration backend.
+
+### Fixed
+
+- Disable thinking/reasoning preambles for last-token multiple-choice logprob
+  scoring and support multimodal loaders (`AutoModelForMultimodalLM`).
+- Use Linux `/proc/meminfo` `MemAvailable` on NVIDIA GB10 unified memory so warm
+  page cache does not falsely trigger `Insufficient CUDA headroom`.
+
 ## [0.34.0] - 2026-12-18
 
 ### Added
