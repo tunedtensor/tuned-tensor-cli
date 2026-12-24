@@ -72,6 +72,10 @@ export function defaultCacheRoot(env: NodeJS.ProcessEnv = process.env): string {
   return join(getTunedTensorHome(env), "cache");
 }
 
+export function defaultBenchmarksDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(getTunedTensorHome(env), "benchmarks");
+}
+
 export function pythonEnvironmentPath(
   kind: "uv" | "uv-foundation" | "uv-serving" | "uv-decision",
   hash: string,

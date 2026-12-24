@@ -15,7 +15,8 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
       "Comma-separated suite names, aliases (tiny, finance, commonsense, all), or JSONL paths",
       "all",
     )
-    .option("-d, --benchmarks-dir <path>", "Directory containing local benchmark datasets")
+    .option("-d, --benchmarks-dir <path>", "Directory for cached/local benchmark datasets (defaults to ~/.tuned-tensor/benchmarks)")
+    .option("--no-download", "Disable automatic Hugging Face download of missing built-in benchmarks")
     .option(
       "--strategy <mode>",
       "Sampling strategy: static or adaptive (Fluid IRT/CAT)",
@@ -35,6 +36,7 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
       compare?: boolean;
       suites: string;
       benchmarksDir?: string;
+      download?: boolean;
       strategy?: BenchmarkStrategy;
       minExamples?: number;
       maxExamples?: number;
@@ -51,6 +53,8 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
         compare: Boolean(opts.compare),
         suites: opts.suites.split(",").map(s => s.trim()).filter(Boolean),
         benchmarksDir: opts.benchmarksDir,
+        autoDownload: opts.download !== false,
+        onProgress: isJsonMode() ? undefined : (msg) => console.error(msg),
         strategy: opts.strategy,
         minExamples: opts.minExamples,
         maxExamples: opts.maxExamples,

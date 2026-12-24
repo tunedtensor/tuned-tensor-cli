@@ -44,7 +44,7 @@ export const commandPolicies = new Map<string, Policy>([
   ["runs benchmark", { positional: ["dir"], flags: { "--batch-size": "value", "--model": "value",
     "--port": "value", "--predictions": "file", "--save-predictions": "new" } }],
   ["benchmark", { flags: { "--model": "value", "--adapter": "file", "--compare": "switch",
-    "--suites": "value", "--benchmarks-dir": "dir", "--strategy": "value",
+    "--suites": "value", "--benchmarks-dir": "dir", "--no-download": "switch", "--strategy": "value",
     "--min-examples": "value", "--max-examples": "value", "--target-se": "value",
     "--batch-size": "value", "--seed": "value", "--revision": "value", "--output": "new" } }],
   ["models list", {}], ["models get", id], ["models active", {}], ["models verify", id], ["models verify-base", spec],
