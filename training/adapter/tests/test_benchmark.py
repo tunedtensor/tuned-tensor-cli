@@ -4,9 +4,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import benchmark  # noqa: E402
+import benchmark_sampling  # noqa: E402
 
 
 class BenchmarkUnitTests(unittest.TestCase):
@@ -14,6 +17,10 @@ class BenchmarkUnitTests(unittest.TestCase):
         self.assertEqual(
             benchmark.expand_suites(["finance,commonsense"]),
             ["finance_phrasebank", "finance_mmlu_econ", "arc_challenge", "winogrande", "hellaswag"],
+        )
+        self.assertEqual(
+            benchmark.expand_suites(["tiny"]),
+            ["tiny_mmlu", "tiny_arc", "tiny_winogrande", "tiny_hellaswag"],
         )
         self.assertEqual(
             benchmark.expand_suites(["finance", "finance_phrasebank"]),
@@ -50,6 +57,112 @@ class BenchmarkUnitTests(unittest.TestCase):
             self.assertEqual(len(items), 1)
             self.assertEqual(items[0][1], ["A", "B", "C"])
             self.assertEqual(items[0][2], 2)
+
+    def test_tiny_benchmarks_calibration_and_scoring(self) -> None:
+        cal = benchmark_sampling.load_calibration()
+        for suite in ("mmlu", "arc_challenge", "winogrande", "hellaswag"):
+            anchors = cal["tiny_anchors"][suite]
+            self.assertEqual(len(anchors["indices"]), 100)
+            self.assertEqual(len(anchors["weights"]), 100)
+            self.assertAlmostEqual(sum(anchors["weights"]), 1.0, places=3)
+            self.assertEqual(len(cal["irt"][suite]["a"]), len(cal["irt"][suite]["b"]))
+
+        # Weighted anchor scoring differs from raw average when weights are non-uniform
+        res = benchmark_sampling.score_tiny_anchor([1, 0], [0.8, 0.2])
+        self.assertEqual(res["method"], "tiny_anchor")
+        self.assertEqual(res["accuracy_pct"], 80.0)
+        self.assertEqual(res["raw_accuracy_pct"], 50.0)
+        self.assertEqual(res["correct"], 1)
+        self.assertEqual(res["total"], 2)
+
+    def test_load_tiny_arc_bundle_with_max_examples(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            arc_file = Path(tmp) / "arc_challenge" / "test.jsonl"
+            arc_file.parent.mkdir(parents=True)
+            rows = [
+                {
+                    "question": f"Q{i}?",
+                    "choices": {"label": ["A", "B", "C", "D"], "text": ["1", "2", "3", "4"]},
+                    "answerKey": "A",
+                }
+                for i in range(1172)
+            ]
+            arc_file.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+
+            bundle = benchmark.load_suite_bundle("tiny_arc", Path(tmp), max_examples=25, seed=42)
+            self.assertEqual(len(bundle.items), 25)
+            self.assertIsNotNone(bundle.weights)
+            self.assertEqual(len(bundle.weights or []), 25)
+            self.assertAlmostEqual(sum(bundle.weights or []), 1.0, places=5)
+            self.assertEqual(bundle.pool_size, 1172)
+
+    def test_fluid_adaptive_controller_recovers_ability_and_stops_early(self) -> None:
+        rng = np.random.default_rng(7)
+        pool_size = 500
+        a = rng.uniform(1.0, 3.0, size=pool_size)
+        b = rng.normal(0.0, 1.5, size=pool_size)
+        true_theta = 0.85
+        true_probs = 1.0 / (1.0 + np.exp(-(a * true_theta - b)))
+        true_acc = float(np.mean(true_probs)) * 100.0
+
+        controller = benchmark_sampling.FluidAdaptiveController(
+            pool_size,
+            a=a,
+            b=b,
+            min_examples=24,
+            max_examples=120,
+            target_se=0.25,
+            seed=42,
+        )
+        while not controller.should_stop():
+            batch = controller.select_next_batch(8)
+            outcomes = [1 if rng.random() < true_probs[i] else 0 for i in batch]
+            controller.update(batch, outcomes)
+
+        summary = controller.summary()
+        self.assertEqual(summary["method"], "adaptive_irt")
+        self.assertTrue(summary["stopped_early"])
+        self.assertLess(summary["total"], 120)
+        self.assertLessEqual(summary["theta_se"], 0.25)
+        self.assertAlmostEqual(summary["accuracy_pct"], true_acc, delta=8.0)
+
+    def test_fluid_adaptive_controller_uncalibrated_fallback(self) -> None:
+        controller = benchmark_sampling.FluidAdaptiveController(
+            200,
+            min_examples=16,
+            max_examples=80,
+            target_se=0.35,
+            seed=42,
+        )
+        while not controller.should_stop():
+            batch = controller.select_next_batch(8)
+            outcomes = [1 if i % 2 == 0 else 0 for i in batch]
+            controller.update(batch, outcomes)
+
+        summary = controller.summary()
+        self.assertEqual(summary["method"], "adaptive_uncalibrated")
+        self.assertEqual(summary["pool_size"], 200)
+        self.assertTrue(summary["stopped_early"])
+        self.assertLess(summary["total"], 80)
+
+    def test_custom_jsonl_with_irt_fields_enables_calibrated_adaptive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "calibrated_custom.jsonl"
+            rows = [
+                {
+                    "prompt": f"Item {i}",
+                    "choices": ["A1", "B1"],
+                    "answer": 0,
+                    "difficulty": -1.0 + 0.1 * i,
+                    "discrimination": 1.8,
+                }
+                for i in range(20)
+            ]
+            p.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+            bundle = benchmark.load_suite_bundle(str(p), None, strategy="adaptive", seed=42)
+            self.assertIsNotNone(bundle.irt_a)
+            self.assertIsNotNone(bundle.irt_b)
+            self.assertEqual(len(bundle.items), 20)
 
 
 if __name__ == "__main__":

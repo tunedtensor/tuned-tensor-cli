@@ -457,10 +457,26 @@ export const runProvenanceSchema = z.object({
   source_fingerprint: z.string(),
 }).strict();
 
+export const benchmarkStrategySchema = z.enum(["static", "adaptive"]);
+export type BenchmarkStrategy = z.infer<typeof benchmarkStrategySchema>;
+
+export const benchmarkScoreMethodSchema = z.enum([
+  "static",
+  "tiny_anchor",
+  "adaptive_irt",
+  "adaptive_uncalibrated",
+]);
+
 export const benchmarkScoreSchema = z.object({
   correct: z.number().int().nonnegative(),
   total: z.number().int().nonnegative(),
   accuracy_pct: z.number(),
+  raw_accuracy_pct: z.number().optional(),
+  method: benchmarkScoreMethodSchema.optional(),
+  theta: z.number().optional(),
+  theta_se: z.number().nonnegative().optional(),
+  pool_size: z.number().int().nonnegative().optional(),
+  stopped_early: z.boolean().optional(),
 }).strict();
 
 export const benchmarkSuiteEntrySchema = z.object({
@@ -473,6 +489,7 @@ export const benchmarkReportSchema = z.object({
   model: z.string().min(1),
   revision: z.string().nullable().optional(),
   adapter: z.string().nullable().optional(),
+  strategy: benchmarkStrategySchema.optional(),
   seed: z.number().int(),
   suites: z.record(z.string(), benchmarkSuiteEntrySchema),
   duration_seconds: z.number().nonnegative(),
@@ -580,7 +597,10 @@ export const evaluationConfigSchema = z.object({
   benchmarks: z.object({
     suites: z.array(z.string().min(1)).min(1),
     benchmarksDir: z.string().min(1).optional(),
+    strategy: benchmarkStrategySchema.default("static"),
+    minExamples: z.number().int().min(1).optional(),
     maxExamples: z.number().int().min(1).optional(),
+    targetSe: z.number().positive().max(2).optional(),
     batchSize: z.number().int().min(1).max(64).default(16),
     seed: z.number().int().min(0).default(42),
   }).strict().optional(),

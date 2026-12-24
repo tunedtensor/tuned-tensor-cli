@@ -13,6 +13,7 @@ it("validates evaluation.benchmarks config and formats comparison tables", () =>
   expect(cfg.benchmarks).toMatchObject({
     suites: ["finance", "commonsense"],
     benchmarksDir: "../benchmarks",
+    strategy: "static",
     maxExamples: 250,
     batchSize: 16,
     seed: 42,
@@ -37,4 +38,66 @@ it("validates evaluation.benchmarks config and formats comparison tables", () =>
   expect(table).toContain("58.00%");
   expect(table).toContain("60.00%");
   expect(table).toContain("+2.00 pts");
+});
+
+it("validates adaptive and tinyBenchmarks config, report schema, and table formatting", () => {
+  const cfg = evaluationConfigSchema.parse({
+    benchmarks: {
+      suites: ["tiny", "mmlu"],
+      benchmarksDir: "../benchmarks",
+      strategy: "adaptive",
+      minExamples: 32,
+      maxExamples: 100,
+      targetSe: 0.25,
+    },
+  });
+  expect(cfg.benchmarks).toMatchObject({
+    suites: ["tiny", "mmlu"],
+    strategy: "adaptive",
+    minExamples: 32,
+    maxExamples: 100,
+    targetSe: 0.25,
+  });
+
+  const report = benchmarkReportSchema.parse({
+    model: "Qwen/Qwen3.5-2B",
+    strategy: "adaptive",
+    seed: 42,
+    duration_seconds: 6.2,
+    cuda_device: "NVIDIA GB10",
+    suites: {
+      tiny_mmlu: {
+        base: {
+          correct: 61,
+          total: 100,
+          accuracy_pct: 62.4,
+          raw_accuracy_pct: 61.0,
+          method: "tiny_anchor",
+          pool_size: 14042,
+        },
+      },
+      mmlu: {
+        base: {
+          correct: 28,
+          total: 48,
+          accuracy_pct: 61.8,
+          raw_accuracy_pct: 58.33,
+          method: "adaptive_irt",
+          theta: 0.78,
+          theta_se: 0.24,
+          pool_size: 14042,
+          stopped_early: true,
+        },
+      },
+    },
+  });
+
+  const table = formatBenchmarkTable(report);
+  expect(table).toContain("Strategy: adaptive");
+  expect(table).toContain("100/14042");
+  expect(table).toContain("tiny_anchor");
+  expect(table).toContain("48/14042");
+  expect(table).toContain("adaptive_irt (SE 0.24)");
+  expect(table).toContain("62.40%");
+  expect(table).toContain("61.80%");
 });

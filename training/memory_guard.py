@@ -80,7 +80,12 @@ class MemoryGuard:
             margin = min(total // 20, 4 * GIB)
             limit = free - margin
             if self.shared:
-                limit = min(limit, ram[1] - margin) - self.reserve
+                # On Linux GB10 unified memory, cuMemGetInfo excludes reclaimable page cache;
+                # /proc/meminfo MemAvailable (ram[1]) reflects true allocatable unified RAM.
+                if sys.platform == "linux" and "GB10" in props.name:
+                    limit = ram[1] - margin - self.reserve
+                else:
+                    limit = min(limit, ram[1] - margin) - self.reserve
             previous = self.cuda.memory.get_per_process_memory_fraction(self.index)
             self.limit = min(limit, int(total * previous))
             if self.limit < 256 * 1024**2:

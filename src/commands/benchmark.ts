@@ -1,5 +1,6 @@
 import { Command } from "commander";
 import { isJsonMode, printJson } from "../output.js";
+import { benchmarkStrategySchema, type BenchmarkStrategy } from "../local-runtime/contracts.js";
 import { formatBenchmarkTable, runLocalBenchmark } from "../local-runtime/benchmark-runner.js";
 
 export function registerBenchmarkCommand(program: Command, cwd: string): void {
@@ -11,11 +12,19 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
     .option("--compare", "Evaluate both the frozen base model and the adapter in one GPU load", false)
     .option(
       "-s, --suites <list>",
-      "Comma-separated suite names, aliases (finance, commonsense, all), or JSONL paths",
+      "Comma-separated suite names, aliases (tiny, finance, commonsense, all), or JSONL paths",
       "all",
     )
     .option("-d, --benchmarks-dir <path>", "Directory containing local benchmark datasets")
+    .option(
+      "--strategy <mode>",
+      "Sampling strategy: static or adaptive (Fluid IRT/CAT)",
+      (v): BenchmarkStrategy => benchmarkStrategySchema.parse(v),
+      "static",
+    )
+    .option("--min-examples <n>", "Minimum examples per suite in adaptive mode", (v) => Number.parseInt(v, 10))
     .option("--max-examples <n>", "Maximum examples per suite", (v) => Number.parseInt(v, 10))
+    .option("--target-se <n>", "Target ability standard error for early stopping in adaptive mode", (v) => Number.parseFloat(v))
     .option("--batch-size <n>", "Inference batch size", (v) => Number.parseInt(v, 10), 16)
     .option("--seed <n>", "Deterministic sampling seed", (v) => Number.parseInt(v, 10), 42)
     .option("--revision <sha>", "Pinned Hugging Face revision for uncertified base models")
@@ -26,7 +35,10 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
       compare?: boolean;
       suites: string;
       benchmarksDir?: string;
+      strategy?: BenchmarkStrategy;
+      minExamples?: number;
       maxExamples?: number;
+      targetSe?: number;
       batchSize?: number;
       seed?: number;
       revision?: string;
@@ -39,7 +51,10 @@ export function registerBenchmarkCommand(program: Command, cwd: string): void {
         compare: Boolean(opts.compare),
         suites: opts.suites.split(",").map(s => s.trim()).filter(Boolean),
         benchmarksDir: opts.benchmarksDir,
+        strategy: opts.strategy,
+        minExamples: opts.minExamples,
         maxExamples: opts.maxExamples,
+        targetSe: opts.targetSe,
         batchSize: opts.batchSize,
         seed: opts.seed,
         outputPath: opts.output,

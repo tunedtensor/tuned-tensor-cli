@@ -87,3 +87,11 @@ class MemoryTests(unittest.TestCase):
         sample = "MemTotal: 1000 kB\nMemFree: 10 kB\nMemAvailable: 200 kB\nSwapFree: 5000 kB\n"
         with patch("memory_guard.sys.platform", "linux"), patch.object(Path, "read_text", return_value=sample):
             self.assertEqual(host_memory(), (1000 * 1024, 200 * 1024))
+
+    def test_gb10_linux_uses_memavailable_when_page_cache_is_warm(self):
+        torch = runtime(shared=True, free=2, total=120)
+        torch.cuda.get_device_properties.return_value = SimpleNamespace(is_integrated=True, name="NVIDIA GB10")
+        self.ram.return_value = (120 * GIB, 88 * GIB)
+        with patch("memory_guard.sys.platform", "linux"):
+            guard = MemoryGuard(torch, "cuda")
+        self.assertEqual(guard.limit, 60 * GIB)

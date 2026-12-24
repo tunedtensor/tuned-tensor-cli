@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { benchmarkReportSchema, type BenchmarkReport } from "./contracts.js";
+import { benchmarkReportSchema, type BenchmarkReport, type BenchmarkStrategy } from "./contracts.js";
 import {
   minimalMachineLearningEnvironment,
   withOfflineHuggingFaceCacheEnvironment,
@@ -20,7 +20,10 @@ export interface LocalBenchmarkOptions {
   compare?: boolean;
   suites: string[];
   benchmarksDir?: string;
+  strategy?: BenchmarkStrategy;
+  minExamples?: number;
   maxExamples?: number;
+  targetSe?: number;
   batchSize?: number;
   seed?: number;
   outputPath?: string;
@@ -54,7 +57,10 @@ export async function runLocalBenchmark(options: LocalBenchmarkOptions): Promise
   if (options.adapter) args.push("--adapter", resolve(cwd, options.adapter));
   if (options.compare) args.push("--compare");
   if (options.benchmarksDir) args.push("--benchmarks-dir", resolve(cwd, options.benchmarksDir));
+  if (options.strategy) args.push("--strategy", options.strategy);
+  if (options.minExamples !== undefined) args.push("--min-examples", String(options.minExamples));
   if (options.maxExamples !== undefined) args.push("--max-examples", String(options.maxExamples));
+  if (options.targetSe !== undefined) args.push("--target-se", String(options.targetSe));
 
   const cmd = buildBundledPythonCommand("benchmark.py", args);
   const env = await withOfflineHuggingFaceCacheEnvironment(
@@ -93,19 +99,35 @@ export function formatBenchmarkTable(report: BenchmarkReport): string {
   const names = Object.keys(report.suites);
   const hasBase = names.some(name => report.suites[name]?.base !== undefined);
   const hasAdapter = names.some(name => report.suites[name]?.adapter !== undefined);
+  const hasMethod = names.some(
+    name => (report.suites[name]?.adapter?.method ?? report.suites[name]?.base?.method) !== undefined,
+  );
   const lines: string[] = [];
   lines.push(`Model: ${report.model}${report.adapter ? ` + adapter (${report.adapter})` : ""}`);
-  if (report.cuda_device) lines.push(`Device: ${report.cuda_device} (${report.duration_seconds}s)`);
+  const meta: string[] = [];
+  if (report.cuda_device) meta.push(`Device: ${report.cuda_device} (${report.duration_seconds}s)`);
+  if (report.strategy && report.strategy !== "static") meta.push(`Strategy: ${report.strategy}`);
+  if (meta.length > 0) lines.push(meta.join(" | "));
   lines.push("");
   const headers = ["Suite", "Samples"];
+  if (hasMethod) headers.push("Method");
   if (hasBase) headers.push("Base");
   if (hasAdapter) headers.push("Adapter");
   if (hasBase && hasAdapter) headers.push("Delta");
   const rows: string[][] = [headers];
   for (const name of names) {
     const entry = report.suites[name]!;
-    const total = entry.adapter?.total ?? entry.base?.total ?? 0;
-    const row = [name, String(total)];
+    const primary = entry.adapter ?? entry.base;
+    const total = primary?.total ?? 0;
+    const samplesCell = primary?.pool_size && primary.pool_size > total
+      ? `${total}/${primary.pool_size}`
+      : String(total);
+    const row = [name, samplesCell];
+    if (hasMethod) {
+      const m = primary?.method ?? "static";
+      const se = primary?.theta_se !== undefined ? ` (SE ${primary.theta_se.toFixed(2)})` : "";
+      row.push(`${m}${se}`);
+    }
     if (hasBase) row.push(entry.base ? `${entry.base.accuracy_pct.toFixed(2)}%` : "—");
     if (hasAdapter) row.push(entry.adapter ? `${entry.adapter.accuracy_pct.toFixed(2)}%` : "—");
     if (hasBase && hasAdapter) {
