@@ -1,6 +1,6 @@
 {
   "name": "@tuned-tensor/cli",
-  "version": "0.34.0",
+  "version": "0.35.0",
   "description": "Open-source agent and CLI for fine-tuning open models on hardware you control",
   "repository": {
     "type": "git",
