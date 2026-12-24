@@ -69,6 +69,7 @@ export async function inspectProjectReport(workspaceRoot: string, runId: string,
     score_delta: report.candidate.avg_score - report.baseline.avg_score,
     task_quality: { configured: Boolean(report.task_quality), policy: report.task_quality?.policy, ...task },
     general_regression: report.general_regression ? { passed: report.general_regression.passed, failures: report.general_regression.failures } : null,
+    ...(report.benchmarks && { benchmarks: report.benchmarks }),
     activation_eligible: Boolean(report.task_quality && task.passed && report.general_regression?.passed),
     failed_examples: report.candidate.results.filter(row => !row.passed).slice(0, 5)
       .map(row => ({ input: row.prompt.slice(0, 600), expected: row.expected.slice(0, 600), actual: row.actual.slice(0, 600), score: row.score })),

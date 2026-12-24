@@ -1,6 +1,11 @@
 import { expect, it } from "vitest";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { benchmarkReportSchema, evaluationConfigSchema } from "../local-runtime/contracts.js";
 import { formatBenchmarkTable } from "../local-runtime/benchmark-runner.js";
+import { COMMAND_CATALOG } from "../command-catalog.js";
+import { prepareCommand } from "../agent-command-action.js";
 
 it("validates evaluation.benchmarks config and formats comparison tables", () => {
   const cfg = evaluationConfigSchema.parse({
@@ -100,4 +105,33 @@ it("validates adaptive and tinyBenchmarks config, report schema, and table forma
   expect(table).toContain("adaptive_irt (SE 0.24)");
   expect(table).toContain("62.40%");
   expect(table).toContain("61.80%");
+});
+
+it("exposes benchmark with tiny and adaptive flags to agent catalog and prepare_tt_command", async () => {
+  const bench = COMMAND_CATALOG.find(cmd => cmd.path === "benchmark");
+  expect(bench).toBeDefined();
+  expect(bench!.options.join(" ")).toContain("--strategy");
+  expect(bench!.options.join(" ")).toContain("--target-se");
+
+  const workspace = await mkdtemp(join(tmpdir(), "tt-agent-bench-"));
+  try {
+    await mkdir(join(workspace, "benchmarks"));
+    const prepared = await prepareCommand(workspace, {
+      command: "benchmark",
+      args: [
+        "--model", "Qwen/Qwen3.5-2B",
+        "--suites", "tiny,mmlu",
+        "--strategy", "adaptive",
+        "--min-examples", "32",
+        "--max-examples", "100",
+        "--target-se", "0.25",
+        "--benchmarks-dir", "benchmarks",
+      ],
+    });
+    expect(prepared.data.request.command).toBe("benchmark");
+    expect(prepared.data.request.args).toContain("--strategy");
+    expect(prepared.data.request.args).toContain("adaptive");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });
