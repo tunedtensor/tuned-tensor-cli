@@ -519,12 +519,14 @@ def main() -> None:
     if not torch.cuda.is_available():
         raise RuntimeError("TT local benchmark requires an NVIDIA CUDA GPU.")
 
-    assert_certified_base_model(args.model, "Benchmark base model")
+    is_local_model = Path(args.model).is_dir()
+    if not is_local_model:
+        assert_certified_base_model(args.model, "Benchmark base model")
     assert_certified_base_model_revision(
         args.model,
         args.revision,
         "Benchmark base model revision",
-        local_source=Path(args.model).is_dir(),
+        local_source=is_local_model,
     )
 
     suites = expand_suites([args.suites])
