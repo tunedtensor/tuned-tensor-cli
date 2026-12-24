@@ -607,11 +607,8 @@ export function createTunedTensorTools(
         },
         optional_benchmarks: {
           enabled_when: "evaluation.benchmarks is present",
-          placement: "local CUDA only",
-          tiny_example: { suites: ["tiny"], benchmarksDir: "../benchmarks", batchSize: 16, seed: 42 },
-          adaptive_example: { suites: ["mmlu", "commonsense"], benchmarksDir: "../benchmarks", strategy: "adaptive", minExamples: 32, maxExamples: 100, targetSe: 0.25, batchSize: 16, seed: 42 },
-          standalone_command: "tt benchmark --model <model> [--adapter <path> --compare] --suites tiny --benchmarks-dir <dir>",
-          note: "Runs fast batched last-token logprob benchmarks comparing base vs. trained adapter after training. Use suites ['tiny'] for Tier-1 tinyBenchmarks (100 curated anchors per suite across MMLU/ARC/Winogrande/HellaSwag) or strategy 'adaptive' for Fluid IRT/CAT subsets with early stopping on SE.",
+          example: { suites: ["tiny"], benchmarksDir: "../benchmarks", strategy: "adaptive", targetSe: 0.25 },
+          note: "Batched logprob base vs. adapter checks: suites 'tiny' (tinyBenchmarks) or strategy 'adaptive' (Fluid IRT/CAT). Standalone: tt benchmark.",
         },
         model_guidance: "For an uncertified text causal LM confirm its repo, explain generic LoRA and unverified fit, and obtain agreement. Pin hyperparameters.base_model_revision to the actual 40-character commit. Only safetensors, no remote code.",
         data: "Use inline examples or dataset_prebuilt. For Hugging Face pin repo, revision and distinct training and validation/test JSONL or Parquet files. Map columns with input/output or messages. Inspect samples before editing. For unsplit chat JSONL inspect_dataset_file then prepare_dataset_split (default 80/10/10, seed 42).",
