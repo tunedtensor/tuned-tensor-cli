@@ -3,8 +3,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 import numpy as np
+import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -13,6 +15,35 @@ import benchmark_sampling  # noqa: E402
 
 
 class BenchmarkUnitTests(unittest.TestCase):
+    def test_score_mc_batch_preserves_choice_order_and_ties(self) -> None:
+        batch = [
+            ("short", ["B", "A"], 0),
+            ("numeric", ["1", "2", "3"], 2),
+            ("tie", ["A", "C", "B", "D"], 1),
+            ("wrong", ["A", "B"], 0),
+        ]
+        token_ids = {"A": 1, "B": 2, "C": 3, "D": 4, "1": 4, "2": 3, "3": 1}
+        tokenizer = Mock(return_value={})
+        tokenizer.apply_chat_template.return_value = "prompt"
+        tokenizer.encode.side_effect = lambda label, *, add_special_tokens: [0, token_ids[label]]
+        model = Mock()
+        # Token zero would win every row if used as unmasked padding or as the label prefix.
+        model.return_value.logits = torch.tensor([
+            [[10.0, -4.0, -2.0, 0.0, 0.0]],
+            [[10.0, 4.0, 8.0, 2.0, 1.0]],
+            [[10.0, 1.0, 3.0, 3.0, 0.0]],
+            [[10.0, 0.0, 1.0, 2.0, 3.0]],
+        ])
+
+        outcomes = benchmark.score_mc_batch(model, tokenizer, batch, "sys", "cpu")
+        self.assertEqual(outcomes, [1, 1, 1, 0])
+        self.assertEqual(tokenizer.encode.call_count, len(token_ids))
+
+    def test_predict_mc_choices_rejects_missing_choices(self) -> None:
+        batch = [("empty", [], 0), ("valid", ["A", "B"], 0)]
+        with self.assertRaisesRegex(ValueError, "at least one choice"):
+            benchmark._predict_mc_choices(torch.zeros(2, 3), Mock(), batch)
+
     def test_expand_suites_aliases_and_dedup(self) -> None:
         self.assertEqual(
             benchmark.expand_suites(["finance,commonsense"]),
