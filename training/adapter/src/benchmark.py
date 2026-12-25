@@ -354,6 +354,28 @@ def _format_mc_chat_prompt(tokenizer: Any, system: str, prompt: str) -> str:
     return text
 
 
+def _predict_mc_choices(
+    logits: torch.Tensor,
+    tokenizer: Any,
+    batch: list[tuple[str, list[str], int]],
+) -> list[int]:
+    width = max(len(labels) for _, labels, _ in batch)
+    token_ids: dict[str, int] = {}
+    rows = []
+    for _, labels, _ in batch:
+        if not labels:
+            raise ValueError("Multiple-choice questions need at least one choice.")
+        for label in labels:
+            if label not in token_ids:
+                token_ids[label] = tokenizer.encode(label, add_special_tokens=False)[-1]
+        ids = [token_ids[label] for label in labels]
+        # Repeat a valid choice so padding always loses the first-index argmax tie.
+        rows.append(ids + [ids[0]] * (width - len(ids)))
+
+    indices = torch.tensor(rows, dtype=torch.long).to(logits.device, non_blocking=True)
+    return logits.gather(1, indices).argmax(dim=1).tolist()
+
+
 def score_mc_batch(
     model: Any,
     tokenizer: Any,
@@ -375,12 +397,8 @@ def score_mc_batch(
         logits = model(**enc, use_cache=False, logits_to_keep=1).logits[:, -1, :]
     except TypeError:
         logits = model(**enc, use_cache=False).logits[:, -1, :]
-    outcomes: list[int] = []
-    for idx_in_batch, (_, labels, gold) in enumerate(batch):
-        label_ids = [tokenizer.encode(lbl, add_special_tokens=False)[-1] for lbl in labels]
-        pred = int(logits[idx_in_batch, label_ids].argmax().item())
-        outcomes.append(1 if pred == gold else 0)
-    return outcomes
+    predictions = _predict_mc_choices(logits, tokenizer, batch)
+    return [int(pred == gold) for pred, (_, _, gold) in zip(predictions, batch)]
 
 
 def eval_mc_logprob(
