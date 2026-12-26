@@ -17,7 +17,7 @@ folder names and other hints about that action out of the subject and body.
 {"subject":"Rollout","body":"All updates completed successfully.","triage":"archive","thread_id":"2"}
 ```
 
-The [converter](convert.py) also accepts the published [Tuned Tensor email-triage-v1](https://huggingface.co/datasets/tunedtensor/email-triage-v1)
+The [converter](convert.py) also accepts the published [email-triage-v1](https://huggingface.co/datasets/tunedtensor/email-triage-v1)
 format. It extracts the subject, body and teacher's triage action, discarding
 the old prompt, rationale, priority and summary. That mixed public and synthetic
 dataset has machine labels, an `other` licence tag and Enron-derived material.

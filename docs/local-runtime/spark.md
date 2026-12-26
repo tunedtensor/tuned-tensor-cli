@@ -28,7 +28,7 @@ trainable; consumer cards typically only fit Qwen LoRA. `tt status` and the
 shell agent reuse the cached report.
 
 Local TT training requires Node 22.19+, `uv`, working CUDA PyTorch, and enough free space
-for the Hugging Face cache plus run artifacts. No Tuned Tensor account is
+for the Hugging Face cache plus run artifacts. No TT account is
 needed. Agent inference uses your own provider credentials and model.
 
 ## Create a project

@@ -100,7 +100,7 @@ and use the installed `tt` path reported by `command -v tt`:
 
 ```ini
 [Unit]
-Description=Tuned Tensor foundation pretraining
+Description=TT foundation pretraining
 After=network-online.target
 
 [Service]

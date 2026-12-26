@@ -2,7 +2,7 @@
 
 This document describes the local CUDA runtime bundled with the unified `tt`
 agent and CLI. The standalone `tt-local` product surface is deprecated. Every
-command runs on machines the user controls; there is no Tuned Tensor account,
+command runs on machines the user controls; there is no TT account,
 token or hosted service. The optional conversational agent uses the model
 provider and credentials the user configures.
 

@@ -1,7 +1,7 @@
 # Host a decision model yourself
 
 A tuned decision model is an ordinary directory on your machine:
-`.tuned-tensor/decision-runs/<run-id>/train/model`. Tuned Tensor does not
+`.tuned-tensor/decision-runs/<run-id>/train/model`. TT does not
 operate a hosting service. To answer requests from another application, run the
 model on infrastructure you control: the same machine, a server, a container
 platform or a cloud account of your own.
