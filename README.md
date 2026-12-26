@@ -1,4 +1,4 @@
-# Tuned Tensor (TT)
+# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> Tuned Tensor (TT)
 
 Train a small model for your own tasks, on hardware you control. TT is an
 open-source CLI that turns a single JSON spec into a training and evaluation
