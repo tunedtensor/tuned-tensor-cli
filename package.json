@@ -50,6 +50,7 @@
     "docs/hardware.md",
     "docs/install.md",
     "docs/pipelines.md",
+    "docs/pipeline-v1.schema.json",
     "docs/runs-and-serving.md",
     "docs/spec-workflow.md",
     "docs/windows.md",
@@ -78,7 +79,6 @@
     "@earendil-works/pi-ai": "1.12.0",
     "@earendil-works/pi-coding-agent": "1.12.0",
     "@earendil-works/pi-tui": "1.12.0",
-    "@tuned-tensor/pipeline-contract": "1.1.0",
     "chalk": "^6.0.0",
     "cli-table3": "^0.6.5",
     "commander": "^15.0.0",
@@ -89,6 +89,7 @@
   },
   "devDependencies": {
     "@types/node": "^25.3.5",
+    "ajv": "^8.20.0",
     "hyparquet-writer": "0.16.12",
     "tsup": "^8.5.1",
     "tsx": "^4.23.12",
@@ -96,14 +97,10 @@
     "vitest": "^4.1.12"
   },
   "overrides": {
-    "@tuned-tensor/pipeline-contract": {
-      "zod": "4.6.7"
-    },
     "esbuild": "0.28.2"
   },
   "bundleDependencies": [
     "@earendil-works/pi-coding-agent",
-    "@tuned-tensor/pipeline-contract",
     "zod"
   ]
 }
