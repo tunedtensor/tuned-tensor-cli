@@ -153,7 +153,14 @@ class ModelContractTests(unittest.TestCase):
 
     def test_nemotron_uses_non_thinking_chat_rendering_for_task_specialization(self) -> None:
         self.assertEqual(chat_template_kwargs(NEMOTRON_BASE_MODEL), {"enable_thinking": False})
+        self.assertEqual(chat_template_kwargs("Qwen/Qwen3.5-4B"), {"enable_thinking": False})
+        self.assertEqual(chat_template_kwargs("Qwen/Qwen3.5-9B"), {"enable_thinking": False})
+        self.assertEqual(chat_template_kwargs("Qwen/Qwen3.8-27B"), {"enable_thinking": False})
+        self.assertEqual(chat_template_kwargs("google/gemma-4-12B-it"), {"enable_thinking": True})
+        self.assertEqual(chat_template_kwargs("google/gemma-4-26B-A4B-it"), {"enable_thinking": True})
         self.assertEqual(chat_template_kwargs("Qwen/Qwen3.5-2B"), {})
+        self.assertEqual(chat_template_kwargs("google/gemma-4-E4B-it"), {})
+        self.assertEqual(chat_template_kwargs("openai/gpt-oss-20b"), {})
 
     def test_nemotron_pins_and_asserts_the_certified_revision(self) -> None:
         assert_certified_base_model_revision(NEMOTRON_BASE_MODEL, NEMOTRON_BASE_MODEL_REVISION)
@@ -175,6 +182,51 @@ class ModelContractTests(unittest.TestCase):
             assert_certified_base_model_revision(MUSE_GLIMMER_BASE_MODEL, None)
         with self.assertRaisesRegex(ValueError, MUSE_GLIMMER_BASE_MODEL_REVISION):
             assert_certified_base_model_revision(MUSE_GLIMMER_BASE_MODEL, "deadbeef" * 5)
+
+    def test_accepts_all_tier_a_certified_models_and_rejects_mismatches(self) -> None:
+        from model_contract import (
+            CERTIFIED_ARCHITECTURES,
+            CERTIFIED_BASE_MODEL_REVISIONS,
+        )
+        for spec in CERTIFIED_ARCHITECTURES:
+            model_id = spec["model_id"]
+            rev = CERTIFIED_BASE_MODEL_REVISIONS[model_id]
+            assert_certified_base_model(model_id)
+            assert_certified_base_model_revision(model_id, rev)
+            if spec["nested_text_config"]:
+                cfg = {
+                    "architectures": [spec["architecture"]],
+                    "model_type": spec["model_type"],
+                    "text_config": dict(spec["fields"]),
+                }
+                assert_certified_model_config(cfg)
+                assert_certified_model_config(cfg, expected_model_id=model_id)
+                assert_certified_model_config(cfg["text_config"], expected_model_id=model_id)
+            else:
+                cfg = {
+                    "architectures": [spec["architecture"]],
+                    "model_type": spec["model_type"],
+                    **spec["fields"],
+                }
+                assert_certified_model_config(cfg)
+                assert_certified_model_config(cfg, expected_model_id=model_id)
+
+        # Same-family cross-model rejection (Qwen3.5-4B config paired with Qwen3.5-2B request).
+        qwen4b = {
+            "architectures": ["Qwen3_5ForConditionalGeneration"],
+            "model_type": "qwen3_5",
+            "text_config": {
+                "model_type": "qwen3_5_text",
+                "hidden_size": 2560,
+                "num_hidden_layers": 32,
+                "num_attention_heads": 16,
+                "num_key_value_heads": 4,
+                "intermediate_size": 9216,
+                "vocab_size": 248320,
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "does not match requested base model"):
+            assert_certified_model_config(qwen4b, expected_model_id=CERTIFIED_BASE_MODEL)
 
 
     def test_uncertified_repo_requires_a_pinned_commit_and_safetensors(self) -> None:

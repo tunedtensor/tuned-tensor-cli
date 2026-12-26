@@ -55,8 +55,10 @@ Linux/CUDA GPU, even when training used AWS:
 tt serve local-<run-id>
 ```
 
-Local currently certifies text SFT with `Qwen/Qwen3.5-2B` (pinned to snapshot
-`15852e8c16360a2fea060d615a32b45270f8a8fc`),
+Local currently certifies text SFT with `Qwen/Qwen3.5-2B` (default),
+`Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-9B`, `Qwen/Qwen3.8-27B`,
+`google/gemma-4-E4B-it`, `google/gemma-4-12B-it`,
+`google/gemma-4-26B-A4B-it`, `openai/gpt-oss-20b`,
 `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, and
 `meta-models/Muse-Glimmer-30B`, using LoRA/PEFT and CUDA. The 30B/3B-active
 Nemotron path is intended for DGX Spark-class unified memory, uses activation

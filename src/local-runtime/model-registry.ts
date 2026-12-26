@@ -10,6 +10,34 @@ import { verifyTarGzipArchive } from "./artifacts.js";
 export const QWEN_3_5_2B_REVISION =
   "15852e8c16360a2fea060d615a32b45270f8a8fc";
 
+/** Immutable Hugging Face revision reviewed and certified for Qwen/Qwen3.5-4B. */
+export const QWEN_3_5_4B_REVISION =
+  "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a";
+
+/** Immutable Hugging Face revision reviewed and certified for Qwen/Qwen3.5-9B. */
+export const QWEN_3_5_9B_REVISION =
+  "c202236235762e1c871ad0ccb60c8ee5ba337b9a";
+
+/** Immutable Hugging Face revision reviewed and certified for Qwen/Qwen3.8-27B. */
+export const QWEN_3_8_27B_REVISION =
+  "37561816e66b5b9153b1b64c10968c18c1e6f4a0";
+
+/** Immutable Hugging Face revision reviewed and certified for google/gemma-4-E4B-it. */
+export const GEMMA_4_E4B_REVISION =
+  "4ecc2ba63bcac23ba4a767fc87025b1450f84c9c";
+
+/** Immutable Hugging Face revision reviewed and certified for google/gemma-4-12B-it. */
+export const GEMMA_4_12B_REVISION =
+  "43c9d014b231474fa7212dbb48a762566c2b255d";
+
+/** Immutable Hugging Face revision reviewed and certified for google/gemma-4-26B-A4B-it. */
+export const GEMMA_4_26B_A4B_REVISION =
+  "4d7ae4984b7db7de8f8457170b3f1a419ee76d52";
+
+/** Immutable Hugging Face revision reviewed and certified for openai/gpt-oss-20b. */
+export const GPT_OSS_20B_REVISION =
+  "6cee5e81ee83917806bbde320786a8fb61efebee";
+
 /**
  * Immutable Hugging Face revision reviewed and certified for Nemotron
  * 3.5 Lightning 30B-A3B-BF16 local fine-tuning. Prefetch, training,
@@ -62,6 +90,111 @@ export const TRAINING_MODELS: TrainingModel[] = [
     defaultMaxSeqLength: 2048,
     loraTargetModules: "all-linear",
     gradientCheckpointing: false,
+  },
+  {
+    id: "Qwen/Qwen3.5-4B",
+    family: "qwen3_5",
+    defaultRevision: QWEN_3_5_4B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: false,
+  },
+  {
+    id: "Qwen/Qwen3.5-9B",
+    family: "qwen3_5",
+    defaultRevision: QWEN_3_5_9B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
+  },
+  {
+    id: "Qwen/Qwen3.8-27B",
+    family: "qwen3_5",
+    defaultRevision: QWEN_3_8_27B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
+  },
+  {
+    id: "google/gemma-4-E4B-it",
+    family: "gemma4",
+    defaultRevision: GEMMA_4_E4B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
+  },
+  {
+    id: "google/gemma-4-12B-it",
+    family: "gemma4_unified",
+    defaultRevision: GEMMA_4_12B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
+  },
+  {
+    id: "google/gemma-4-26B-A4B-it",
+    family: "gemma4",
+    defaultRevision: GEMMA_4_26B_A4B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
+  },
+  {
+    id: "openai/gpt-oss-20b",
+    family: "gpt_oss",
+    defaultRevision: GPT_OSS_20B_REVISION,
+    modelLoader: "causal_lm",
+    defaultLearningRate: 0.00001,
+    defaultPerDeviceBatchSize: 1,
+    defaultGradientAccumulationSteps: 8,
+    defaultLoraRank: 16,
+    defaultLoraAlpha: 32,
+    defaultLoraDropout: 0.05,
+    defaultMaxSeqLength: 2048,
+    loraTargetModules: "all-linear",
+    gradientCheckpointing: true,
   },
   {
     id: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
@@ -199,38 +332,178 @@ export function resolveModelLoader(modelId: string): ModelLoader {
   return resolveTrainingModel(modelId).modelLoader;
 }
 
-const CERTIFIED_QWEN_TEXT_CONFIG = {
-  model_type: "qwen3_5_text",
-  hidden_size: 2048,
-  num_hidden_layers: 24,
-  num_attention_heads: 8,
-  num_key_value_heads: 2,
-  intermediate_size: 6144,
-  vocab_size: 248320,
-} as const;
+interface CertifiedArchitectureSpec {
+  modelId: string;
+  modelType: string;
+  architecture: string;
+  nestedTextConfig: boolean;
+  fields: Readonly<Record<string, unknown>>;
+}
 
-const CERTIFIED_MUSE_GLIMMER_TEXT_CONFIG = {
-  model_type: "muse_glimmer_text",
-  hidden_size: 6656,
-  num_hidden_layers: 52,
-  num_attention_heads: 32,
-  num_key_value_heads: 2,
-  intermediate_size: 19968,
-  vocab_size: 202048,
-} as const;
-
-const CERTIFIED_NEMOTRON_CONFIG = {
-  hidden_size: 2688,
-  num_hidden_layers: 52,
-  num_attention_heads: 32,
-  num_key_value_heads: 2,
-  intermediate_size: 1856,
-  vocab_size: 131072,
-  n_routed_experts: 128,
-  num_experts_per_tok: 6,
-  num_nextn_predict_layers: 1,
-  max_position_embeddings: 262144,
-} as const;
+const CERTIFIED_ARCHITECTURES: readonly CertifiedArchitectureSpec[] = [
+  {
+    modelId: "Qwen/Qwen3.5-2B",
+    modelType: "qwen3_5",
+    architecture: "Qwen3_5ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "qwen3_5_text",
+      hidden_size: 2048,
+      num_hidden_layers: 24,
+      num_attention_heads: 8,
+      num_key_value_heads: 2,
+      intermediate_size: 6144,
+      vocab_size: 248320,
+    },
+  },
+  {
+    modelId: "Qwen/Qwen3.5-4B",
+    modelType: "qwen3_5",
+    architecture: "Qwen3_5ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "qwen3_5_text",
+      hidden_size: 2560,
+      num_hidden_layers: 32,
+      num_attention_heads: 16,
+      num_key_value_heads: 4,
+      intermediate_size: 9216,
+      vocab_size: 248320,
+    },
+  },
+  {
+    modelId: "Qwen/Qwen3.5-9B",
+    modelType: "qwen3_5",
+    architecture: "Qwen3_5ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "qwen3_5_text",
+      hidden_size: 4096,
+      num_hidden_layers: 32,
+      num_attention_heads: 16,
+      num_key_value_heads: 4,
+      intermediate_size: 12288,
+      vocab_size: 248320,
+    },
+  },
+  {
+    modelId: "Qwen/Qwen3.8-27B",
+    modelType: "qwen3_5",
+    architecture: "Qwen3_5ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "qwen3_5_text",
+      hidden_size: 5120,
+      num_hidden_layers: 64,
+      num_attention_heads: 24,
+      num_key_value_heads: 4,
+      intermediate_size: 17408,
+      vocab_size: 248320,
+    },
+  },
+  {
+    modelId: "google/gemma-4-E4B-it",
+    modelType: "gemma4",
+    architecture: "Gemma4ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "gemma4_text",
+      hidden_size: 2560,
+      num_hidden_layers: 42,
+      num_attention_heads: 8,
+      num_key_value_heads: 2,
+      intermediate_size: 10240,
+      vocab_size: 262144,
+      enable_moe_block: false,
+      hidden_size_per_layer_input: 256,
+    },
+  },
+  {
+    modelId: "google/gemma-4-12B-it",
+    modelType: "gemma4_unified",
+    architecture: "Gemma4UnifiedForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "gemma4_unified_text",
+      hidden_size: 3840,
+      num_hidden_layers: 48,
+      num_attention_heads: 16,
+      num_key_value_heads: 8,
+      intermediate_size: 15360,
+      vocab_size: 262144,
+      enable_moe_block: false,
+      hidden_size_per_layer_input: 0,
+    },
+  },
+  {
+    modelId: "google/gemma-4-26B-A4B-it",
+    modelType: "gemma4",
+    architecture: "Gemma4ForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "gemma4_text",
+      hidden_size: 2816,
+      num_hidden_layers: 30,
+      num_attention_heads: 16,
+      num_key_value_heads: 8,
+      intermediate_size: 2112,
+      vocab_size: 262144,
+      num_experts: 128,
+      top_k_experts: 8,
+      enable_moe_block: true,
+      hidden_size_per_layer_input: 0,
+    },
+  },
+  {
+    modelId: "openai/gpt-oss-20b",
+    modelType: "gpt_oss",
+    architecture: "GptOssForCausalLM",
+    nestedTextConfig: false,
+    fields: {
+      hidden_size: 2880,
+      num_hidden_layers: 24,
+      num_attention_heads: 64,
+      num_key_value_heads: 8,
+      intermediate_size: 2880,
+      vocab_size: 201088,
+      num_local_experts: 32,
+      num_experts_per_tok: 4,
+    },
+  },
+  {
+    modelId: "meta-models/Muse-Glimmer-30B",
+    modelType: "muse_glimmer",
+    architecture: "MuseGlimmerForConditionalGeneration",
+    nestedTextConfig: true,
+    fields: {
+      model_type: "muse_glimmer_text",
+      hidden_size: 6656,
+      num_hidden_layers: 52,
+      num_attention_heads: 32,
+      num_key_value_heads: 2,
+      intermediate_size: 19968,
+      vocab_size: 202048,
+    },
+  },
+  {
+    modelId: "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
+    modelType: "nemotron_h",
+    architecture: "NemotronHForCausalLM",
+    nestedTextConfig: false,
+    fields: {
+      hidden_size: 2688,
+      num_hidden_layers: 52,
+      num_attention_heads: 32,
+      num_key_value_heads: 2,
+      intermediate_size: 1856,
+      vocab_size: 131072,
+      n_routed_experts: 128,
+      num_experts_per_tok: 6,
+      num_nextn_predict_layers: 1,
+      max_position_embeddings: 262144,
+    },
+  },
+];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -241,33 +514,28 @@ function hasArchitecture(config: Record<string, unknown>, architecture: string):
   return Array.isArray(architectures) && architectures.includes(architecture);
 }
 
-/**
- * Reject a same-family snapshot that is not the certified text tower. Qwen3.5
- * and Muse Glimmer both expose the text tower through a repo-level config with
- * a `text_config` sub-object, so they share this check.
- */
-function assertCertifiedTextTowerConfig(
+function mismatchForSpec(
   config: Record<string, unknown>,
   label: string,
-  certifiedModelId: string,
-  architecture: string,
-  certifiedTextConfig: Readonly<Record<string, unknown>>,
-): void {
-  if (!hasArchitecture(config, architecture)) {
-    throw new Error(`${label} is not the certified ${certifiedModelId} architecture.`);
+  spec: CertifiedArchitectureSpec,
+): string | undefined {
+  if (!hasArchitecture(config, spec.architecture)) {
+    return `${label} is not the certified ${spec.modelId} architecture.`;
   }
-  const textConfig = config.text_config;
-  if (!isRecord(textConfig)) {
-    throw new Error(`${label} is not the certified ${certifiedModelId} architecture.`);
+  const target = spec.nestedTextConfig ? config.text_config : config;
+  if (!isRecord(target)) {
+    return `${label} is not the certified ${spec.modelId} architecture.`;
   }
-  for (const [key, expected] of Object.entries(certifiedTextConfig)) {
-    if (textConfig[key] !== expected) {
-      throw new Error(
-        `${label} is not the certified ${certifiedModelId} architecture: `
-        + `text_config.${key} must be ${JSON.stringify(expected)}.`,
+  const prefix = spec.nestedTextConfig ? "text_config." : "";
+  for (const [key, expected] of Object.entries(spec.fields)) {
+    if (target[key] !== expected) {
+      return (
+        `${label} is not the certified ${spec.modelId} architecture: `
+        + `${prefix}${key} must be ${JSON.stringify(expected)}.`
       );
     }
   }
+  return undefined;
 }
 
 /** Reject a same-family snapshot that is not the certified architecture. */
@@ -282,55 +550,45 @@ export function assertCertifiedBaseModelConfig(
   const config = value;
   // Uncertified models have no reviewed architecture to compare against.
   if (expectedModelId && !isCertifiedTrainingModel(expectedModelId)) return;
-  const expectedFamily = expectedModelId
-    ? resolveTrainingModel(expectedModelId).family
-    : undefined;
 
-  if (config.model_type === "qwen3_5") {
-    if (expectedFamily && expectedFamily !== "qwen3_5") {
+  if (expectedModelId) {
+    const canonical = canonicalizeTrainingModel(expectedModelId);
+    const spec = CERTIFIED_ARCHITECTURES.find((item) => item.modelId === canonical);
+    if (!spec) {
+      throw new Error(`${label} is not a certified TT base-model architecture.`);
+    }
+    if (config.model_type !== spec.modelType) {
       throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
     }
-    assertCertifiedTextTowerConfig(
-      config,
-      label,
-      "Qwen/Qwen3.5-2B",
-      "Qwen3_5ForConditionalGeneration",
-      CERTIFIED_QWEN_TEXT_CONFIG,
-    );
-    return;
-  }
-  if (config.model_type === "muse_glimmer") {
-    if (expectedFamily && expectedFamily !== "muse_glimmer") {
-      throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
-    }
-    assertCertifiedTextTowerConfig(
-      config,
-      label,
-      "meta-models/Muse-Glimmer-30B",
-      "MuseGlimmerForConditionalGeneration",
-      CERTIFIED_MUSE_GLIMMER_TEXT_CONFIG,
-    );
-    return;
-  }
-  if (
-    config.model_type === "nemotron_h"
-    && hasArchitecture(config, "NemotronHForCausalLM")
-  ) {
-    if (expectedFamily && expectedFamily !== "nemotron_h") {
-      throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
-    }
-    for (const [key, expected] of Object.entries(CERTIFIED_NEMOTRON_CONFIG)) {
-      if (config[key] !== expected) {
-        throw new Error(
-          `${label} is not the certified nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16 architecture: `
-          + `${key} must be ${JSON.stringify(expected)}.`,
-        );
+    const mismatch = mismatchForSpec(config, label, spec);
+    if (mismatch) {
+      // Check if it matches a different certified model in the same family.
+      const other = CERTIFIED_ARCHITECTURES.find(
+        (item) =>
+          item.modelId !== spec.modelId
+          && item.modelType === config.model_type
+          && !mismatchForSpec(config, label, item),
+      );
+      if (other) {
+        throw new Error(`${label} does not match requested base model ${expectedModelId}.`);
       }
+      throw new Error(mismatch);
     }
     return;
+  }
+
+  const candidates = CERTIFIED_ARCHITECTURES.filter((item) => item.modelType === config.model_type);
+  if (candidates.length === 0) {
+    throw new Error(`${label} is not a certified TT base-model architecture.`);
+  }
+  for (const spec of candidates) {
+    if (!mismatchForSpec(config, label, spec)) return;
+  }
+  if (candidates.length === 1) {
+    throw new Error(mismatchForSpec(config, label, candidates[0]!)!);
   }
   throw new Error(
-    `${label} is not a certified TT base-model architecture.`,
+    `${label} is not a certified ${candidates.map((item) => item.modelId).join(" / ")} architecture.`,
   );
 }
 

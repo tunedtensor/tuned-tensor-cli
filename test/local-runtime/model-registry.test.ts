@@ -4,9 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  GEMMA_4_12B_REVISION,
+  GEMMA_4_26B_A4B_REVISION,
+  GEMMA_4_E4B_REVISION,
+  GPT_OSS_20B_REVISION,
   MUSE_GLIMMER_BF16_REVISION,
   NEMOTRON_BF16_REVISION,
   QWEN_3_5_2B_REVISION,
+  QWEN_3_5_4B_REVISION,
+  QWEN_3_5_9B_REVISION,
+  QWEN_3_8_27B_REVISION,
   assertCertifiedBaseModelConfig,
   assertUsableModelArtifact,
   canonicalizeTrainingModel,
@@ -17,14 +24,25 @@ import {
   resolveTrainingModel,
   TRAINING_MODELS,
 } from "../../src/local-runtime/model-registry.js";
+import { ADAPTER_MEMORY_PROFILES } from "../../src/local-runtime/capability-profiles.js";
 
-test("registry certifies the local Qwen, Nemotron, and Muse Glimmer training paths", () => {
+test("registry certifies the local Qwen, Gemma 4, GPT-OSS, Nemotron, and Muse Glimmer training paths", () => {
   assert.deepEqual(TRAINING_MODELS.map((model) => model.id), [
     "Qwen/Qwen3.5-2B",
+    "Qwen/Qwen3.5-4B",
+    "Qwen/Qwen3.5-9B",
+    "Qwen/Qwen3.8-27B",
+    "google/gemma-4-E4B-it",
+    "google/gemma-4-12B-it",
+    "google/gemma-4-26B-A4B-it",
+    "openai/gpt-oss-20b",
     "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
     "meta-models/Muse-Glimmer-30B",
   ]);
   assert.equal(canonicalizeTrainingModel(" qwen/QWEN3.5-2b "), "Qwen/Qwen3.5-2B");
+  assert.equal(canonicalizeTrainingModel(" qwen/qwen3.8-27b "), "Qwen/Qwen3.8-27B");
+  assert.equal(canonicalizeTrainingModel(" google/gemma-4-26b-a4b-it "), "google/gemma-4-26B-A4B-it");
+  assert.equal(canonicalizeTrainingModel(" openai/GPT-OSS-20B "), "openai/gpt-oss-20b");
   assert.deepEqual(resolveTrainingModel("Qwen/Qwen3.5-2B"), {
     id: "Qwen/Qwen3.5-2B",
     family: "qwen3_5",
@@ -59,6 +77,135 @@ test("registry certifies the local Qwen, Nemotron, and Muse Glimmer training pat
     loraTargetModules: ["q_proj", "k_proj", "v_proj", "o_proj", "in_proj"],
     gradientCheckpointing: true,
   });
+  assert.equal(resolveTrainingModel("Qwen/Qwen3.5-4B").defaultRevision, QWEN_3_5_4B_REVISION);
+  assert.equal(resolveTrainingModel("Qwen/Qwen3.5-9B").defaultRevision, QWEN_3_5_9B_REVISION);
+  assert.equal(resolveTrainingModel("Qwen/Qwen3.8-27B").defaultRevision, QWEN_3_8_27B_REVISION);
+  assert.equal(resolveTrainingModel("google/gemma-4-E4B-it").defaultRevision, GEMMA_4_E4B_REVISION);
+  assert.equal(resolveTrainingModel("google/gemma-4-12B-it").defaultRevision, GEMMA_4_12B_REVISION);
+  assert.equal(resolveTrainingModel("google/gemma-4-26B-A4B-it").defaultRevision, GEMMA_4_26B_A4B_REVISION);
+  assert.equal(resolveTrainingModel("openai/gpt-oss-20b").defaultRevision, GPT_OSS_20B_REVISION);
+  assert.deepEqual(
+    ADAPTER_MEMORY_PROFILES.map((profile) => profile.id),
+    TRAINING_MODELS.map((model) => model.id),
+  );
+});
+
+test("certified config accepts all Tier A architectures and rejects cross-model mismatches", () => {
+  const configs: Array<[string, Record<string, unknown>]> = [
+    ["Qwen/Qwen3.5-4B", {
+      architectures: ["Qwen3_5ForConditionalGeneration"],
+      model_type: "qwen3_5",
+      text_config: {
+        model_type: "qwen3_5_text",
+        hidden_size: 2560,
+        num_hidden_layers: 32,
+        num_attention_heads: 16,
+        num_key_value_heads: 4,
+        intermediate_size: 9216,
+        vocab_size: 248320,
+      },
+    }],
+    ["Qwen/Qwen3.5-9B", {
+      architectures: ["Qwen3_5ForConditionalGeneration"],
+      model_type: "qwen3_5",
+      text_config: {
+        model_type: "qwen3_5_text",
+        hidden_size: 4096,
+        num_hidden_layers: 32,
+        num_attention_heads: 16,
+        num_key_value_heads: 4,
+        intermediate_size: 12288,
+        vocab_size: 248320,
+      },
+    }],
+    ["Qwen/Qwen3.8-27B", {
+      architectures: ["Qwen3_5ForConditionalGeneration"],
+      model_type: "qwen3_5",
+      text_config: {
+        model_type: "qwen3_5_text",
+        hidden_size: 5120,
+        num_hidden_layers: 64,
+        num_attention_heads: 24,
+        num_key_value_heads: 4,
+        intermediate_size: 17408,
+        vocab_size: 248320,
+      },
+    }],
+    ["google/gemma-4-E4B-it", {
+      architectures: ["Gemma4ForConditionalGeneration"],
+      model_type: "gemma4",
+      text_config: {
+        model_type: "gemma4_text",
+        hidden_size: 2560,
+        num_hidden_layers: 42,
+        num_attention_heads: 8,
+        num_key_value_heads: 2,
+        intermediate_size: 10240,
+        vocab_size: 262144,
+        enable_moe_block: false,
+        hidden_size_per_layer_input: 256,
+      },
+    }],
+    ["google/gemma-4-12B-it", {
+      architectures: ["Gemma4UnifiedForConditionalGeneration"],
+      model_type: "gemma4_unified",
+      text_config: {
+        model_type: "gemma4_unified_text",
+        hidden_size: 3840,
+        num_hidden_layers: 48,
+        num_attention_heads: 16,
+        num_key_value_heads: 8,
+        intermediate_size: 15360,
+        vocab_size: 262144,
+        enable_moe_block: false,
+        hidden_size_per_layer_input: 0,
+      },
+    }],
+    ["google/gemma-4-26B-A4B-it", {
+      architectures: ["Gemma4ForConditionalGeneration"],
+      model_type: "gemma4",
+      text_config: {
+        model_type: "gemma4_text",
+        hidden_size: 2816,
+        num_hidden_layers: 30,
+        num_attention_heads: 16,
+        num_key_value_heads: 8,
+        intermediate_size: 2112,
+        vocab_size: 262144,
+        num_experts: 128,
+        top_k_experts: 8,
+        enable_moe_block: true,
+        hidden_size_per_layer_input: 0,
+      },
+    }],
+    ["openai/gpt-oss-20b", {
+      architectures: ["GptOssForCausalLM"],
+      model_type: "gpt_oss",
+      hidden_size: 2880,
+      num_hidden_layers: 24,
+      num_attention_heads: 64,
+      num_key_value_heads: 8,
+      intermediate_size: 2880,
+      vocab_size: 201088,
+      num_local_experts: 32,
+      num_experts_per_tok: 4,
+    }],
+  ];
+
+  for (const [modelId, cfg] of configs) {
+    assert.doesNotThrow(() => assertCertifiedBaseModelConfig(cfg));
+    assert.doesNotThrow(() => assertCertifiedBaseModelConfig(cfg, "config", modelId));
+  }
+  // Same-family cross-model rejection (Qwen3.5-4B snapshot paired with Qwen3.5-2B request).
+  assert.throws(
+    () => assertCertifiedBaseModelConfig(configs[0]![1], "config", "Qwen/Qwen3.5-2B"),
+    /does not match requested base model/,
+  );
+  // Same-family cross-model rejection (Gemma 4 E4B paired with Gemma 4 26B-A4B request).
+  assert.throws(
+    () => assertCertifiedBaseModelConfig(configs[3]![1], "config", "google/gemma-4-26B-A4B-it"),
+    /does not match requested base model/,
+  );
 });
 
 test("certified config rejects a larger same-family Qwen snapshot", () => {
@@ -81,6 +228,13 @@ test("certified config rejects a larger same-family Qwen snapshot", () => {
       ...config,
       text_config: { ...config.text_config, hidden_size: 2560 },
     }),
+    /not a certified Qwen\/Qwen3\.5-2B/,
+  );
+  assert.throws(
+    () => assertCertifiedBaseModelConfig({
+      ...config,
+      text_config: { ...config.text_config, hidden_size: 2560 },
+    }, "base-model config.json", "Qwen/Qwen3.5-2B"),
     /certified Qwen\/Qwen3\.5-2B architecture/,
   );
 });
