@@ -18,7 +18,7 @@ LANGUAGE = "model.language_model."
 FORMAT = "tt-muse15-int4-v1"
 
 
-def memory_guard():
+def memory_guard(*, packed=False):
     props = torch.cuda.get_device_properties(0)
     if not props.is_integrated:
         guard = MemoryGuard(torch, "cuda")
@@ -28,7 +28,7 @@ def memory_guard():
         ceiling = int(props.total_memory * torch.cuda.memory.get_per_process_memory_fraction())
         guard.limit = min(ceiling, host_memory()[1] - guard.reserve - 4 * GIB)
         torch.cuda.memory.set_per_process_memory_fraction(guard.limit / props.total_memory)
-    guard.plan(1, 65 * GIB, 0)
+    guard.plan(1, (20 if packed else 65) * GIB, 0)
     return guard
 
 
@@ -102,12 +102,15 @@ def restore_int4(weight, fields, device):
 
 
 @torch.no_grad()
-def load_student(folder, guard, device="cuda"):
+def load_student(folder, guard, device="cuda", *, packed=False):
+    if packed:
+        from muse_packed import install
     cfg = AutoConfig.from_pretrained(folder, local_files_only=True)
     with no_init_weights():
         model = text_only(AutoModelForImageTextToText.from_config(cfg, dtype=torch.bfloat16))
+    weight_device = "meta" if packed else device
     model._apply(
-        lambda t: torch.empty_like(t, device=device) if isinstance(t, torch.nn.Parameter) else t.to(device)
+        lambda t: torch.empty_like(t, device=weight_device) if isinstance(t, torch.nn.Parameter) else t.to(device)
     )
     weights = dict(model.named_parameters())
     manifest = json.loads((folder / "packed.json").read_text())
@@ -123,6 +126,17 @@ def load_student(folder, guard, device="cuda"):
             grouped.setdefault(param, {})[field] = tensor
         for key, fields in grouped.items():
             weight = weights.pop(key)
+            if packed:
+                if set(fields) == {"raw"} and weight.ndim == 1:
+                    raw = fields["raw"]
+                    if raw.shape != weight.shape or raw.dtype != weight.dtype:
+                        raise ValueError(f"Invalid Muse norm {key}")
+                    module, param = key.rsplit(".", 1)
+                    value = torch.nn.Parameter(raw.to(device=device, copy=True), requires_grad=False)
+                    setattr(model.get_submodule(module), param, value)
+                else:
+                    install(model, key, fields, weight.shape, device)
+                continue
             if "raw" in fields:
                 weight.copy_(fields["raw"].clone())
                 continue

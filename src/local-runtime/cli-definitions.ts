@@ -161,6 +161,14 @@ export const COMMAND_GROUPS: Record<string, CliCommandGroup> = {
           { name: "--tokenizer", value: "file", description: "Training tokenizer.json for a TT foundation checkpoint" },
         ], minPositionals: 1, maxPositionals: 1,
       },
+      reply: {
+        usage: "tt models reply <directory> --prompt <text> [--max-tokens count]",
+        description: "Run a local TT Muse INT4 prompt with packed weights on BF16-capable NVIDIA GPUs (Linux, Triton).",
+        options: [
+          { required: true, name: "--prompt", value: "text", description: "User message" },
+          { name: "--max-tokens", value: "count", description: "Output limit from 1 to 4096 (default 128)" },
+        ], minPositionals: 1, maxPositionals: 1,
+      },
       predict: {
         usage: "tt models predict <decision-run-or-bundle> --input <data.jsonl> [options]",
         description: "Predict typed decisions from a decision run or its quantized ONNX directory. Redaction is opt-in.",

@@ -126,6 +126,7 @@ Commands:
   runs list|get|events|report|compare|audit [args] [--config local-runner.json]
   runs benchmark <decision-run> [--batch-size 1]
   models quantize <directory> --output <new-directory> [--format format] [--check-holdout]
+  models reply <directory> --prompt <text> [--max-tokens count]
   models predict <decision-run> --input <data.jsonl>
   datasets prepare|redact <data.jsonl> --output <path> [options]
   models list|get|verify|prefetch|verify-base|active|activate|rollback|serve [args] [--config local-runner.json]
@@ -1040,6 +1041,10 @@ async function main(argv: string[]): Promise<void> {
         base: readOption(argv, "--base"), tokenizer: readOption(argv, "--tokenizer"),
         checkHoldout: hasFlag(argv, "--check-holdout"),
       }));
+    }
+    if (subcommand === "reply") {
+      const { packedReply } = await import("./packed-reply.js");
+      return printJson(await packedReply(cli.positionals[0]!, readOption(argv, "--prompt"), readNumberOption(argv, "--max-tokens")));
     }
     if (subcommand === "predict") {
       const input = readOption(argv, "--input");
