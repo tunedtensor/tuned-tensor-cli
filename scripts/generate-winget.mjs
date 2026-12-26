@@ -21,12 +21,12 @@ write('', 'DefaultLocale: en-US\nManifestType: version\n');
 write('.locale.en-US', `PackageLocale: en-US
 Publisher: Tuned Tensor
 PublisherUrl: https://tunedtensor.com
-PublisherSupportUrl: https://github.com/tunedtensor/tuned-tensor-cli/issues
-PackageName: Tuned Tensor CLI
-PackageUrl: https://github.com/tunedtensor/tuned-tensor-cli
+PublisherSupportUrl: https://github.com/tunedtensor/TT/issues
+PackageName: TT
+PackageUrl: https://github.com/tunedtensor/TT
 License: Apache-2.0
-LicenseUrl: https://github.com/tunedtensor/tuned-tensor-cli/blob/v${version}/LICENSE
-ShortDescription: Local agent and CLI for Tuned Tensor workflows
+LicenseUrl: https://github.com/tunedtensor/TT/blob/v${version}/LICENSE
+ShortDescription: Fine-tune, evaluate and serve open models on hardware you control.
 Moniker: tt
 ManifestType: defaultLocale
 `);
@@ -38,7 +38,7 @@ Commands:
   - tt
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/tunedtensor/tuned-tensor-cli/releases/download/v${version}/${filename}
+    InstallerUrl: https://github.com/tunedtensor/TT/releases/download/v${version}/${filename}
     InstallerSha256: ${sha256}
     ProductCode: TunedTensor.CLI_is1
 ManifestType: installer

@@ -100,4 +100,4 @@ Keep model revision, data hashes, runtime versions and evaluation policy fixed
 when comparing backends. Never treat training speed alone as model quality.
 
 For a measured Spark comparison with Unsloth, including startup cost, memory,
-quality and repeatability limits, see the [backend review](https://github.com/tunedtensor/tuned-tensor-cli/blob/main/docs/reviews/2026-11-10-unsloth-comparison.md).
+quality and repeatability limits, see the [backend review](https://github.com/tunedtensor/TT/blob/main/docs/reviews/2026-11-10-unsloth-comparison.md).

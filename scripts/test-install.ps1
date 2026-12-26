@@ -66,7 +66,7 @@ try {
         if ($ExpectedError) {
             if (-not $failure -or $failure -notmatch $ExpectedError) { throw "Case $Case expected '$ExpectedError', got '$failure'." }
         } elseif ($failure) { throw "Case $Case failed: $failure" }
-        if ($testState.requestedUrl -notmatch '/tags/v1.2.3$') { throw 'Pinned version was not requested.' }
+        if ($testState.requestedUrl -ne 'https://api.github.com/repos/tunedtensor/TT/releases/tags/v1.2.3') { throw 'Pinned version was not requested.' }
         if ($Case -in @('missing', 'checksum') -and $testState.setupCalled) { throw 'Unverified setup must never execute.' }
         if ($Case -eq 'success' -and -not $testState.setupCalled) { throw 'Verified setup did not execute.' }
     }

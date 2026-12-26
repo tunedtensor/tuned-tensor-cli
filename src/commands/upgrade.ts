@@ -160,7 +160,7 @@ Set TT_NO_UPDATE_CHECK=1 to silence update notices.
         throw new Error(
           "This tt is managed by the Windows installer. Upgrade with:\n"
           + "  winget upgrade --id TunedTensor.CLI --exact --source winget\n"
-          + "Or download and run the newer Windows setup from https://github.com/tunedtensor/tuned-tensor-cli/releases.\n"
+          + "Or download and run the newer Windows setup from https://github.com/tunedtensor/TT/releases.\n"
           + "WinGet requires the release to be available in its catalog; use setup for prereleases.",
         );
       }

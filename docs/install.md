@@ -59,11 +59,18 @@ with the npm package and is prepared on first use.
 ## Run from source
 
 ```bash
-git clone https://github.com/tunedtensor/tuned-tensor-cli.git
-cd tuned-tensor-cli
+git clone https://github.com/tunedtensor/TT.git
+cd TT
 npm install
 npm run build
 npm link
+```
+
+If you cloned the repository under its previous name, update the remote
+from your existing checkout. You can keep the directory name.
+
+```bash
+git remote set-url origin https://github.com/tunedtensor/TT.git
 ```
 
 ## Updates

@@ -15,7 +15,7 @@ if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]
     throw 'Version must be latest or an exact release version, such as 0.27.0.'
 }
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$api = 'https://api.github.com/repos/tunedtensor/tuned-tensor-cli/releases'
+$api = 'https://api.github.com/repos/tunedtensor/TT/releases'
 if ($Version -eq 'latest') { $url = "$api/latest" } else { $url = "$api/tags/v$Version" }
 $release = Invoke-RestMethod -Uri $url -Headers @{ 'User-Agent' = 'TunedTensor-Installer' }
 $resolvedVersion = $release.tag_name -replace '^v', ''
@@ -39,7 +39,7 @@ try {
     $env:Path = "$installDir;$env:Path"
     & (Join-Path $installDir 'tt.cmd') --version
     if ($LASTEXITCODE -ne 0) { throw 'Installed CLI verification failed.' }
-    Write-Host 'Tuned Tensor is installed. Run tt in this terminal, or open a new PowerShell window.'
+    Write-Host 'TT is installed. Run tt in this terminal, or open a new PowerShell window.'
 } finally {
     Remove-Item $temporary -Recurse -Force
 }
