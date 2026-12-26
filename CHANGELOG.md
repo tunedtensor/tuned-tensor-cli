@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.35.2] - 2026-12-26
+
+### Security
+
+- Update Pi to 1.12.0 to ship the patched `semver` 7.8.6 in the CLI
+  ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
+- Update the development dependency Vite to 8.3.8
+  ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)).
+
+### Fixed
+
+- Keep the base model ahead of equally ranked variants in the model picker
+  when the provider adds new variants.
+
 ## [0.35.1] - 2026-12-26
 
 ### Changed

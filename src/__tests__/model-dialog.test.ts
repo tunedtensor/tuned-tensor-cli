@@ -139,6 +139,16 @@ describe("Pi model and login dialogs", () => {
     expect(input.listeners("keypress")).toEqual([parent]);
   });
 
+  it("lists newer versions first, with the base model ahead of equally ranked variants", async () => {
+    const runtime = await setup();
+    const model = runtime.getModels("openai")[0]!;
+    vi.spyOn(runtime, "getModels").mockReturnValue(
+      ["demo-9", "demo-10-mini", "demo-10"].map(id => ({ ...model, id })),
+    );
+    expect(modelItems(runtime, undefined, "openai").map(item => item.label))
+      .toEqual(["demo-10", "demo-10-mini", "demo-9"]);
+  });
+
   it("keeps the active model first and respects provider-specific access", async () => {
     const runtime = await setup();
     await runtime.setRuntimeApiKey("openai", "synthetic-key");

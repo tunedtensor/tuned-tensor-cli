@@ -39,6 +39,17 @@ export async function signIn(runtime: AgentModelRuntime, dialog: ModelDialog, pr
 const normalizedName = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const byVersion = new Intl.Collator("en", { numeric: true });
 
+// Prefer newer versions, but list the base ID before its hyphenated variants.
+function compareModelLabels(a: string, b: string) {
+  const left = a.split("-");
+  const right = b.split("-");
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const order = byVersion.compare(right[i]!, left[i]!);
+    if (order) return order;
+  }
+  return left.length - right.length;
+}
+
 export function modelItems(runtime: AgentModelRuntime, current?: string, provider?: string) {
   const providers = listAgentProviders(runtime).sort((a, b) => Number(b.authenticated) - Number(a.authenticated));
   const order = new Map(providers.map((p, index) => [p.id, index]));
@@ -63,7 +74,7 @@ export function modelItems(runtime: AgentModelRuntime, current?: string, provide
       };
     })
     .sort((a, b) => a.order - b.order || a.rank - b.rank
-      || byVersion.compare(a.family, b.family) || byVersion.compare(b.label, a.label));
+      || byVersion.compare(a.family, b.family) || compareModelLabels(a.label, b.label));
 }
 
 export async function pickModel(
