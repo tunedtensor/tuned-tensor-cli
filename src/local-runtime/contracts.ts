@@ -236,6 +236,8 @@ export const adapterAbliterationSchema = z.object({
   batch_size: z.number().int().min(1).max(128).default(8),
   pool_reasoning: z.boolean().default(true),
   auto_layers: z.boolean().default(false),
+  norm_preserving: z.boolean().default(true),
+  kl_eval_prompts: z.number().int().min(0).max(512).default(64),
   min_layer: z.number().int().min(0).optional(),
   max_layer: z.number().int().min(0).optional(),
 }).strict();

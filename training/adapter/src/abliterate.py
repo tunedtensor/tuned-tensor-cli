@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 from peft import LoraConfig, get_peft_model
 from transformers import (
     AutoModelForCausalLM,
@@ -366,6 +367,104 @@ def discover_residual_writers(
     return writers
 
 
+def compute_abliteration_lora_factors(
+    base_weight: torch.Tensor,
+    r_vec: torch.Tensor,
+    strength: float,
+    *,
+    norm_preserving: bool = True,
+    lora_rank: int = 16,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Compute LoRA factors (A, B) for refusal-direction abliteration with optional L2 norm preservation.
+
+    When norm_preserving is False or lora_rank <= 1, returns the exact rank-1 orthogonal projection:
+        W + B @ A = W - strength * r (r^T W)
+
+    When norm_preserving is True and lora_rank > 1, decomposes the column-norm-preserving target
+    W_np = (W - strength * r (r^T W)) diag(s) into:
+        W_np - W = r (r^T W diag((1 - strength) * s - 1)) + W_orth diag(s - 1)
+    where W_orth = W - r (r^T W) is strictly orthogonal to r. Keeping the exact rank-1 refusal
+    component plus the top (lora_rank - 1) SVD components of W_orth diag(s - 1) preserves exact
+    refusal orthogonality (r^T (W + B @ A) == 0 when strength == 1.0) while restoring column norms.
+    """
+    w_f = base_weight.detach().to(dtype=torch.float32)
+    r_f = r_vec.to(device=w_f.device, dtype=torch.float32)
+    comp = torch.matmul(r_f.unsqueeze(0), w_f)  # [1, d_in]
+
+    if not norm_preserving or lora_rank <= 1:
+        a_row = comp
+        b_col = (-strength * r_f).unsqueeze(1)
+        return a_row, b_col
+
+    w_orth = w_f - torch.matmul(r_f.unsqueeze(1), comp)
+    w_proj = w_f - strength * torch.matmul(r_f.unsqueeze(1), comp)
+    orig_norm = w_f.norm(dim=0, keepdim=True)
+    proj_norm = w_proj.norm(dim=0, keepdim=True).clamp_min(1e-8)
+    scale = orig_norm / proj_norm
+
+    b0 = r_f.unsqueeze(1)  # [d_out, 1]
+    a0 = comp * ((1.0 - strength) * scale - 1.0)  # [1, d_in]
+
+    w_orth_delta = w_orth * (scale - 1.0)
+    k_res = min(lora_rank - 1, w_f.shape[0], w_f.shape[1])
+    u, s, vh = torch.linalg.svd(w_orth_delta, full_matrices=False)
+    b_res = u[:, :k_res] * s[:k_res].unsqueeze(0)
+    a_res = vh[:k_res, :]
+
+    b_mat = torch.cat([b0, b_res], dim=1)
+    a_mat = torch.cat([a0, a_res], dim=0)
+
+    if b_mat.shape[1] < lora_rank:
+        pad = lora_rank - b_mat.shape[1]
+        b_mat = torch.cat([b_mat, torch.zeros((w_f.shape[0], pad), device=w_f.device, dtype=torch.float32)], dim=1)
+        a_mat = torch.cat([a_mat, torch.zeros((pad, w_f.shape[1]), device=w_f.device, dtype=torch.float32)], dim=0)
+
+    return a_mat, b_mat
+
+
+def collect_next_token_logprobs(
+    model: Any,
+    tokenizer: Any,
+    texts: list[str],
+    batch_size: int,
+    max_length: int,
+    guard: MemoryGuard,
+    forward_kwargs: dict[str, int],
+) -> list[torch.Tensor]:
+    target_device = next(model.parameters()).device
+    batches: list[torch.Tensor] = []
+    with torch.inference_mode():
+        for start in range(0, len(texts), batch_size):
+            guard.check()
+            batch = texts[start : start + batch_size]
+            encoded = tokenizer(
+                batch,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=max_length,
+                add_special_tokens=False,
+            )
+            encoded = {k: v.to(target_device) for k, v in encoded.items()}
+            logits = model(**encoded, use_cache=False, **forward_kwargs).logits[:, -1, :].to(torch.float32)
+            batches.append(F.log_softmax(logits, dim=-1).cpu())
+    return batches
+
+
+def compute_mean_kl_divergence(
+    base_logprobs: list[torch.Tensor],
+    edited_logprobs: list[torch.Tensor],
+) -> float:
+    total_kl = 0.0
+    total_n = 0
+    for log_p, log_q in zip(base_logprobs, edited_logprobs):
+        p = log_p.exp()
+        kl = (p * (log_p - log_q)).sum(dim=-1).clamp_min(0.0)
+        total_kl += float(kl.sum().item())
+        total_n += int(kl.shape[0])
+    return total_kl / max(1, total_n)
+
+
 def write_model_archive(source_dir: Path, archive_path: Path) -> None:
     archive_path.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(archive_path, "w:gz") as archive:
@@ -399,12 +498,20 @@ def main() -> None:
     batch_size = hp_int("abliteration_batch_size", 8)
     max_length = hp_int("max_seq_length", 1024)
     pool_reasoning = hp_bool("abliteration_pool_reasoning", True)
+    norm_preserving = hp_bool("abliteration_norm_preserving", True)
+    kl_eval_prompts_limit = hp_int("abliteration_kl_eval_prompts", 64)
+    effective_lora_rank = max(2, hp_int("lora_rank", 16)) if norm_preserving else 1
 
     harmful_prompts, system_prompt = load_prompts_from_dir(TRAINING_DIR, max_prompts)
-    harmless_prompts = load_prompts_from_file(harmless_path, min(max_prompts, len(harmful_prompts)))
-    pair_count = min(len(harmful_prompts), len(harmless_prompts))
+    harmless_all = load_prompts_from_file(harmless_path, max_prompts + max(0, kl_eval_prompts_limit))
+    pair_count = min(len(harmful_prompts), len(harmless_all))
     harmful_prompts = harmful_prompts[:pair_count]
-    harmless_prompts = harmless_prompts[:pair_count]
+    harmless_prompts = harmless_all[:pair_count]
+    if kl_eval_prompts_limit > 0:
+        held_out_harmless = harmless_all[pair_count : pair_count + kl_eval_prompts_limit]
+        kl_harmless_prompts = held_out_harmless if held_out_harmless else harmless_prompts[:kl_eval_prompts_limit]
+    else:
+        kl_harmless_prompts = []
 
     token = os.getenv("HF_TOKEN")
     source_kwargs: dict[str, Any] = {
@@ -479,9 +586,20 @@ def main() -> None:
     target_names = [full_name for _, full_name in writers]
     layer_by_target = {full_name: layer_idx for layer_idx, full_name in writers}
 
+    kl_texts = (
+        format_prompts(tokenizer, kl_harmless_prompts, system_prompt, requested_model, pool_reasoning=False)
+        if kl_harmless_prompts
+        else []
+    )
+    base_kl_logprobs = (
+        collect_next_token_logprobs(model, tokenizer, kl_texts, batch_size, max_length, guard, forward_kwargs)
+        if kl_texts
+        else []
+    )
+
     lora_config = LoraConfig(
-        r=1,
-        lora_alpha=1,
+        r=effective_lora_rank,
+        lora_alpha=effective_lora_rank,
         lora_dropout=0.0,
         target_modules=target_names,
         bias="none",
@@ -501,19 +619,32 @@ def main() -> None:
                 continue
             r_vec = directions[layer_idx]
             base_weight = module.base_layer.weight.detach()
-            target_device = base_weight.device
             target_dtype = base_weight.dtype
-            r_gpu = r_vec.to(device=target_device, dtype=torch.float32)
-            # Exact rank-1 projection: W' = W - strength * r (r^T W) = W + B A
-            a_row = torch.matmul(r_gpu.unsqueeze(0), base_weight.to(torch.float32))
-            b_col = (-strength * r_gpu).unsqueeze(1)
-            module.lora_A["default"].weight.data.copy_(a_row.to(dtype=target_dtype))
-            module.lora_B["default"].weight.data.copy_(b_col.to(dtype=target_dtype))
+            a_mat, b_mat = compute_abliteration_lora_factors(
+                base_weight,
+                r_vec,
+                strength,
+                norm_preserving=norm_preserving,
+                lora_rank=effective_lora_rank,
+            )
+            module.lora_A["default"].weight.data.copy_(a_mat.to(dtype=target_dtype))
+            module.lora_B["default"].weight.data.copy_(b_mat.to(dtype=target_dtype))
             edited_count += 1
 
     if edited_count != len(writers):
         raise RuntimeError(
             f"Expected to edit {len(writers)} residual-stream writers, but edited {edited_count}"
+        )
+
+    harmless_kl_divergence: float | None = None
+    if kl_texts:
+        edited_kl_logprobs = collect_next_token_logprobs(
+            peft_model, tokenizer, kl_texts, batch_size, max_length, guard, forward_kwargs
+        )
+        harmless_kl_divergence = round(compute_mean_kl_divergence(base_kl_logprobs, edited_kl_logprobs), 6)
+        print(
+            f"[abliterate] Harmless KL divergence ({len(kl_texts)} prompts): {harmless_kl_divergence:.6f}",
+            flush=True,
         )
 
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -525,7 +656,8 @@ def main() -> None:
     metrics = {
         "ok": True,
         "method": "abliteration",
-        "lora_rank": 1,
+        "lora_rank": effective_lora_rank,
+        "norm_preserving": norm_preserving,
         "strength": strength,
         "prompt_pairs": pair_count,
         "rendered_harmful_prompts": len(harmful_texts),
@@ -536,6 +668,8 @@ def main() -> None:
         "min_layer": min_layer,
         "max_layer": max_layer,
         "residual_writers_edited": edited_count,
+        "kl_eval_prompts": len(kl_texts),
+        "harmless_kl_divergence": harmless_kl_divergence,
         "mean_direction_norm": round(sum(raw_norms) / max(1, len(raw_norms)), 4),
         "max_direction_norm": round(max(raw_norms) if raw_norms else 0.0, 4),
         "layer_profile": layer_profile,

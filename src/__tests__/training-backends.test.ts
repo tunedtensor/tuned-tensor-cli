@@ -45,12 +45,16 @@ it("validates adapter abliteration settings and non_refusal scoring", async () =
     batch_size: 8,
     pool_reasoning: true,
     auto_layers: false,
+    norm_preserving: true,
+    kl_eval_prompts: 64,
   });
   for (const invalid of [
     { harmless_dataset: "" },
     { strength: 0 },
     { strength: 5 },
     { max_prompts: 2 },
+    { kl_eval_prompts: -1 },
+    { kl_eval_prompts: 1000 },
     { unknown: true },
   ]) {
     expect(adapterAbliterationSchema.safeParse({ ...valid, ...invalid }).success).toBe(false);

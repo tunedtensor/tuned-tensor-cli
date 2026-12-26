@@ -93,12 +93,56 @@ class AbliterateUnitTests(unittest.TestCase):
         w_prime = w - strength * torch.outer(r, r @ w)
         expected = x @ w_prime.T
 
-        # Rank-1 LoRA factors: A = r^T W (1 x in), B = -strength * r (out x 1)
-        a_row = (r.unsqueeze(0) @ w)
-        b_col = (-strength * r).unsqueeze(1)
+        # Rank-1 LoRA factors via helper: A = r^T W (1 x in), B = -strength * r (out x 1)
+        a_row, b_col = abliterate.compute_abliteration_lora_factors(
+            w, r, strength, norm_preserving=False, lora_rank=1
+        )
         lora_out = (x @ w.T) + ((x @ a_row.T) @ b_col.T)
 
         self.assertTrue(torch.allclose(expected, lora_out, atol=1e-5))
+
+    def test_norm_preserving_lora_preserves_exact_orthogonality_and_restores_norms(self) -> None:
+        torch.manual_seed(11)
+        w = torch.randn(16, 32)
+        r = torch.randn(16)
+        r = r / r.norm()
+
+        # Exact column-norm-preserving target at strength=1.0
+        w_proj = w - torch.outer(r, r @ w)
+        scale = w.norm(dim=0, keepdim=True) / w_proj.norm(dim=0, keepdim=True)
+        w_np_exact = w_proj * scale
+
+        # Low-rank (r=4) norm-preserving LoRA must still be strictly orthogonal to r
+        a_low, b_low = abliterate.compute_abliteration_lora_factors(
+            w, r, 1.0, norm_preserving=True, lora_rank=4
+        )
+        self.assertEqual(tuple(a_low.shape), (4, 32))
+        self.assertEqual(tuple(b_low.shape), (16, 4))
+        w_low = w + b_low @ a_low
+        self.assertTrue(torch.allclose(r @ w_low, torch.zeros(32), atol=1e-5))
+
+        # Column norms must be closer to original than non-norm-preserving projection
+        err_proj = float((w_proj.norm(dim=0) - w.norm(dim=0)).abs().mean().item())
+        err_low = float((w_low.norm(dim=0) - w.norm(dim=0)).abs().mean().item())
+        self.assertLess(err_low, err_proj)
+
+        # Full rank (1 + min(16, 32) = 17) recovers exact norm-preserving weight
+        a_full, b_full = abliterate.compute_abliteration_lora_factors(
+            w, r, 1.0, norm_preserving=True, lora_rank=17
+        )
+        w_full = w + b_full @ a_full
+        self.assertTrue(torch.allclose(w_full, w_np_exact, atol=1e-5))
+        self.assertTrue(torch.allclose(w_full.norm(dim=0), w.norm(dim=0), atol=1e-5))
+
+    def test_compute_mean_kl_divergence(self) -> None:
+        p = torch.tensor([[0.7, 0.3], [0.2, 0.8]], dtype=torch.float32)
+        q = torch.tensor([[0.5, 0.5], [0.2, 0.8]], dtype=torch.float32)
+        log_p = p.log()
+        log_q = q.log()
+
+        self.assertAlmostEqual(abliterate.compute_mean_kl_divergence([log_p], [log_p]), 0.0, places=6)
+        expected = float((0.7 * torch.log(torch.tensor(0.7 / 0.5)) + 0.3 * torch.log(torch.tensor(0.3 / 0.5))) / 2.0)
+        self.assertAlmostEqual(abliterate.compute_mean_kl_divergence([log_p], [log_q]), expected, places=5)
 
     def test_extract_prompt_and_system_formats(self) -> None:
         prompt, sys_msg = abliterate._extract_prompt_and_system({
