@@ -11,7 +11,7 @@ import {
   type PipelineStep,
   type PipelineTarget,
   type Pipeline as NormalizedPortablePipeline,
-} from "@tuned-tensor/pipeline-contract";
+} from "./pipeline-contract.js";
 import {
   assertLocalRunInputReady,
   localPathsOverlap,
@@ -19,7 +19,7 @@ import {
   type LocalRunInput,
 } from "./local-runtime/local-project.js";
 
-// The portable Pipeline v1 contract lives in `@tuned-tensor/pipeline-contract`.
+// The portable Pipeline v1 contract lives in `pipeline-contract.ts`.
 // This module re-exports it and adds CLI-only execution planning (step
 // selection and cross-target artifact transfers).
 export {
@@ -36,7 +36,7 @@ export {
   parsePipeline,
   pipelineDocumentSchema,
   pipelineHash,
-} from "@tuned-tensor/pipeline-contract";
+} from "./pipeline-contract.js";
 export type {
   ComparePipelineStepInput,
   EvaluatePipelineStepInput,
@@ -48,7 +48,7 @@ export type {
   PipelineStepUse,
   PipelineTarget,
   TrainPipelineStepInput,
-} from "@tuned-tensor/pipeline-contract";
+} from "./pipeline-contract.js";
 
 /** A user-authored Pipeline v1 document, before normalization. */
 export type Pipeline = PipelineDocumentInput;

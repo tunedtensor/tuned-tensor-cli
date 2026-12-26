@@ -1,6 +1,6 @@
 import { taskQualityPolicySchema, taskQualityGateSchema } from "./task-quality.js";
 import { z } from "zod";
-import { pipelineDocumentSchema, isFoundationPipeline, parsePipeline } from "@tuned-tensor/pipeline-contract";
+import { pipelineDocumentSchema, isFoundationPipeline, parsePipeline } from "../pipeline-contract.js";
 import { DEFAULT_ARTIFACT_ROOT } from "../paths.js";
 import { canonicalizeTrainingModel, isCertifiedTrainingModel, uncertifiedRevisionError } from "./model-registry.js";
 import { DECISION_MODELS, canonicalizeDecisionModel, isDecisionModel } from "./decision-models.js";

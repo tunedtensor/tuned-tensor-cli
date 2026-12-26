@@ -2,8 +2,10 @@
 
 A pipeline is an ordered JSON recipe. The CLI orchestrates every plan locally;
 optional `gpu` configuration moves its GPU processes to your AWS instance.
-The portable document contract lives in `@tuned-tensor/pipeline-contract`. The
-CLI adds execution planning (step selection) on top of it.
+The [Pipeline v1 JSON Schema](pipeline-v1.schema.json) describes the document
+structure. TT validates step references, normalizes the recipe and computes
+its hash in `src/pipeline-contract.ts`. It selects steps and plans execution
+in `src/pipeline.ts`.
 
 During a foreground `tt pipeline run`, ten seconds without progress brings up
 the **Cooking…** animation and elapsed time. The next update clears it.

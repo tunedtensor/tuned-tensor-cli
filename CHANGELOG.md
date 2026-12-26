@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Move the Pipeline v1 contract into TT and include its JSON Schema with the
+  CLI. Existing pipeline documents and their hashes remain unchanged.
+
 ## [0.35.2] - 2026-12-26
 
 ### Security
