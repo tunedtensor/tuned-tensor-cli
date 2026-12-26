@@ -18,7 +18,7 @@ describe("release WinGet manifests", () => {
       execFileSync(process.execPath, [resolve("scripts/generate-winget.mjs"), installer, root]);
       const manifest = readFileSync(join(root, "manifests", "t", "TunedTensor", "CLI", version, "TunedTensor.CLI.installer.yaml"), "utf8");
       expect(manifest).toContain(`InstallerSha256: ${hash}`);
-      expect(manifest).toContain(`/releases/download/v${version}/${name}`);
+      expect(manifest).toContain(`InstallerUrl: https://github.com/tunedtensor/TT/releases/download/v${version}/${name}`);
       expect(manifest).toContain("InstallerType: inno\nScope: user");
       expect(manifest).toContain("ProductCode: TunedTensor.CLI_is1");
       expect(() => execFileSync(process.execPath, [resolve("scripts/generate-winget.mjs"), join(root, "wrong.exe"), root], { stdio: "pipe" })).toThrow();

@@ -12,7 +12,7 @@ use the npm route below. Merging CLI changes alone does not publish a package.
 
 For a release with Windows assets, download and run
 `tuned-tensor-cli-<version>-windows-x64.exe` from the
-[GitHub releases](https://github.com/tunedtensor/tuned-tensor-cli/releases).
+[GitHub releases](https://github.com/tunedtensor/TT/releases).
 Open a new terminal and run:
 
 ```powershell

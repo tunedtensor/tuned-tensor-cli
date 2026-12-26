@@ -6,11 +6,11 @@
 [Setup]
 SetupArchitecture=x64
 AppId=TunedTensor.CLI
-AppName=Tuned Tensor CLI
+AppName=TT
 AppVersion={#Version}
 AppPublisher=Tuned Tensor
 AppPublisherURL=https://tunedtensor.com
-AppSupportURL=https://github.com/tunedtensor/tuned-tensor-cli/issues
+AppSupportURL=https://github.com/tunedtensor/TT/issues
 DefaultDirName={localappdata}\Programs\TunedTensor
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -22,7 +22,7 @@ OutputBaseFilename=tuned-tensor-cli-{#Version}-windows-x64
 Compression=lzma2
 SolidCompression=yes
 ChangesEnvironment=yes
-UninstallDisplayName=Tuned Tensor CLI
+UninstallDisplayName=TT
 CloseApplications=no
 LicenseFile=..\..\LICENSE
 
@@ -67,7 +67,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if not IsManagedInstall and DirectoryHasFiles(ExpandConstant('{app}')) then
-    Result := 'This directory contains files not managed by Tuned Tensor setup. Choose an empty install directory.';
+    Result := 'This directory contains files not managed by TT setup. Choose an empty install directory.';
 end;
 
 function PathContains(Value, Entry: String): Boolean;

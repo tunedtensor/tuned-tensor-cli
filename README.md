@@ -13,7 +13,7 @@ tt serve local-<run-id>                                   # 4. serve it
 
 Free and open source (Apache-2.0). No account, sign-in, hosted service or usage fee.
 
-## Why use tt?
+## Why use TT?
 
 - **One file is the source of truth.** `tunedtensor.json` holds the system
   prompt, rules, examples and training settings. Edit it, rerun, compare.
@@ -44,6 +44,10 @@ Free and open source (Apache-2.0). No account, sign-in, hosted service or usage 
 See [hardware and platform support](docs/hardware.md) for what each platform can run.
 
 ## Install
+
+Tuned Tensor publishes TT on npm as
+[`@tuned-tensor/cli`](https://www.npmjs.com/package/@tuned-tensor/cli).
+Both install methods provide the `tt` command.
 
 **macOS or Linux:**
 
@@ -222,7 +226,7 @@ See [runs, audit and serving](docs/runs-and-serving.md).
 | `tt runs audit <id>` | Verify a run's record has not been edited |
 | `tt models list` | List trained models |
 | `tt serve <model>` | Serve a model |
-| `tt upgrade` | Update tt |
+| `tt upgrade` | Update TT |
 
 Run `tt --help` or `tt <command> --help` for everything else.
 
@@ -277,9 +281,9 @@ the remaining steps toward the full conversational product promise.
 
 ## Contributing
 
-Tuned Tensor is community-driven. Bug reports, model and hardware compatibility
+TT is community-driven. Bug reports, model and hardware compatibility
 results, documentation fixes and pull requests are welcome at
-[github.com/tunedtensor/tuned-tensor-cli](https://github.com/tunedtensor/tuned-tensor-cli).
+[github.com/tunedtensor/TT](https://github.com/tunedtensor/TT).
 Run `npm run check` before opening a pull request.
 
 ## License
