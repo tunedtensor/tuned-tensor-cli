@@ -222,6 +222,7 @@ See [runs, audit and serving](docs/runs-and-serving.md).
 | `tt hardware` | Show what this machine can train or serve |
 | `tt doctor tunedtensor.json` | Check the machine (or AWS GPU) before a run |
 | `tt pipeline run --spec tunedtensor.json` | Train and evaluate (`--dry-run` to preview) |
+| `tt pipeline run --spec builtin:qwen35-4b-int4` | [Compress, self-distill and benchmark Qwen3.5-4B](docs/local-runtime/compression.md) on local CUDA (experimental) |
 | `tt runs list` / `tt runs report <id>` | List runs and compare tuned vs base |
 | `tt runs audit <id>` | Verify a run's record has not been edited |
 | `tt models list` | List trained models |

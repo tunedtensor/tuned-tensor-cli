@@ -1,0 +1,94 @@
+[
+  {
+    "bundle": "Qwen3.5-4B-TT-KD",
+    "base_revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    "files": [
+      {
+        "name": "chat_template.jinja",
+        "bytes": 7756,
+        "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+      },
+      {
+        "name": "config.json",
+        "bytes": 1928,
+        "sha256": "c4e6516bbbf37f11e0a4e60d3a2ef3e5759bce97477ba143324b2058cc18d7aa"
+      },
+      {
+        "name": "distilled.safetensors",
+        "bytes": 30519096,
+        "sha256": "383cec942ca4cbc4833168f84e7ddc20b89b62caef428e932035e81052c7ece6"
+      },
+      {
+        "name": "generation_config.json",
+        "bytes": 116,
+        "sha256": "731e41edbcd0336b21c36d03fdf6fc54977dfc28cd9396491999ca8ddb052c42"
+      },
+      {
+        "name": "packed.safetensors",
+        "bytes": 2372867360,
+        "sha256": "286f05c4464b3c853f55661f639e4db158d728fde38a43379769d102cd81a351"
+      },
+      {
+        "name": "tokenizer.json",
+        "bytes": 19989325,
+        "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "bytes": 1123,
+        "sha256": "bee8eba30f0eb4af73c0fe2cd06d0f89b657d7819941c438157ec42f7c80ea87"
+      },
+      {
+        "name": "training.json",
+        "bytes": 906,
+        "sha256": "30bc110fbfd59ede16a95bf482ead8ef2a899c72efb9c65909784d07460471dd"
+      }
+    ]
+  },
+  {
+    "bundle": "Qwen3.5-4B-TT-KD-Ternary",
+    "base_revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    "files": [
+      {
+        "name": "chat_template.jinja",
+        "bytes": 7756,
+        "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+      },
+      {
+        "name": "config.json",
+        "bytes": 1928,
+        "sha256": "c4e6516bbbf37f11e0a4e60d3a2ef3e5759bce97477ba143324b2058cc18d7aa"
+      },
+      {
+        "name": "distilled.safetensors",
+        "bytes": 30519096,
+        "sha256": "777df87aa24f1b9f6fe04e7c919a8e8046f3faff9c1a331cb7631d400c9e7cf2"
+      },
+      {
+        "name": "generation_config.json",
+        "bytes": 116,
+        "sha256": "731e41edbcd0336b21c36d03fdf6fc54977dfc28cd9396491999ca8ddb052c42"
+      },
+      {
+        "name": "packed.safetensors",
+        "bytes": 2122778224,
+        "sha256": "e0fddf05e6673a9fb50cd8824c4f6762b3aef249104499595f4986b8cd66c67f"
+      },
+      {
+        "name": "tokenizer.json",
+        "bytes": 19989325,
+        "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+      },
+      {
+        "name": "tokenizer_config.json",
+        "bytes": 1123,
+        "sha256": "bee8eba30f0eb4af73c0fe2cd06d0f89b657d7819941c438157ec42f7c80ea87"
+      },
+      {
+        "name": "training.json",
+        "bytes": 904,
+        "sha256": "111d2ba4f2dd095fa2ab6479b4be643ea1d1c7ee991043fbfaa86cd217a1e256"
+      }
+    ]
+  }
+]

@@ -1,0 +1,32 @@
+{
+  "comparison": "combined",
+  "variants": {
+    "bf16": {
+      "n": 2000,
+      "two_b": 1245,
+      "four_b": 1563,
+      "newly_correct": 486,
+      "newly_wrong": 168,
+      "delta_points": 15.9,
+      "mcnemar_p": 0.0
+    },
+    "packed": {
+      "n": 2000,
+      "two_b": 1236,
+      "four_b": 1532,
+      "newly_correct": 476,
+      "newly_wrong": 180,
+      "delta_points": 14.8,
+      "mcnemar_p": 0.0
+    },
+    "distilled": {
+      "n": 2000,
+      "two_b": 1240,
+      "four_b": 1540,
+      "newly_correct": 472,
+      "newly_wrong": 172,
+      "delta_points": 15.0,
+      "mcnemar_p": 0.0
+    }
+  }
+}

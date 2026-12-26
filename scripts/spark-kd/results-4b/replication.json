@@ -1,0 +1,114 @@
+{
+  "paired": {
+    "bf16": {
+      "primary_correct": 777,
+      "holdout_correct": 786,
+      "original_correct": 1563,
+      "replay_correct": 1563,
+      "accuracy": 78.15,
+      "retention": 100.0,
+      "pass_threshold": true,
+      "changed_outcomes": 0,
+      "changes": {
+        "primary-arc_challenge": 0,
+        "primary-winogrande": 0,
+        "primary-hellaswag": 0,
+        "primary-mmlu": 0,
+        "holdout-arc_challenge": 0,
+        "holdout-winogrande": 0,
+        "holdout-hellaswag": 0,
+        "holdout-mmlu": 0
+      }
+    },
+    "packed": {
+      "primary_correct": 767,
+      "holdout_correct": 765,
+      "original_correct": 1532,
+      "replay_correct": 1532,
+      "accuracy": 76.6,
+      "retention": 98.02,
+      "pass_threshold": true,
+      "changed_outcomes": 0,
+      "changes": {
+        "primary-arc_challenge": 0,
+        "primary-winogrande": 0,
+        "primary-hellaswag": 0,
+        "primary-mmlu": 0,
+        "holdout-arc_challenge": 0,
+        "holdout-winogrande": 0,
+        "holdout-hellaswag": 0,
+        "holdout-mmlu": 0
+      }
+    },
+    "distilled": {
+      "primary_correct": 766,
+      "holdout_correct": 765,
+      "original_correct": 1540,
+      "replay_correct": 1531,
+      "accuracy": 76.55,
+      "retention": 97.95,
+      "pass_threshold": true,
+      "changed_outcomes": 29,
+      "changes": {
+        "primary-arc_challenge": 4,
+        "primary-winogrande": 3,
+        "primary-hellaswag": 9,
+        "primary-mmlu": 2,
+        "holdout-arc_challenge": 0,
+        "holdout-winogrande": 5,
+        "holdout-hellaswag": 4,
+        "holdout-mmlu": 2
+      }
+    }
+  },
+  "files": [
+    {
+      "name": "chat_template.jinja",
+      "bytes": 7756,
+      "sha256": "a4aee8afcf2e0711942cf848899be66016f8d14a889ff9ede07bca099c28f715"
+    },
+    {
+      "name": "config.json",
+      "bytes": 1928,
+      "sha256": "c4e6516bbbf37f11e0a4e60d3a2ef3e5759bce97477ba143324b2058cc18d7aa"
+    },
+    {
+      "name": "distilled.safetensors",
+      "bytes": 30519096,
+      "sha256": "116f0afed04bcea1529ca85dda5bb8aeaee21e507e00d5ac1c554244858ad4d4"
+    },
+    {
+      "name": "generation_config.json",
+      "bytes": 116,
+      "sha256": "731e41edbcd0336b21c36d03fdf6fc54977dfc28cd9396491999ca8ddb052c42"
+    },
+    {
+      "name": "packed.safetensors",
+      "bytes": 2372867360,
+      "sha256": "286f05c4464b3c853f55661f639e4db158d728fde38a43379769d102cd81a351"
+    },
+    {
+      "name": "tokenizer.json",
+      "bytes": 19989325,
+      "sha256": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523"
+    },
+    {
+      "name": "tokenizer_config.json",
+      "bytes": 1123,
+      "sha256": "bee8eba30f0eb4af73c0fe2cd06d0f89b657d7819941c438157ec42f7c80ea87"
+    },
+    {
+      "name": "training.json",
+      "bytes": 904,
+      "sha256": "c50190395f26d2a19e89f60758f879cf2bda2b914694ab6247c0a4a104c317bb"
+    }
+  ],
+  "identical": [
+    "chat_template.jinja",
+    "config.json",
+    "generation_config.json",
+    "packed.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json"
+  ]
+}

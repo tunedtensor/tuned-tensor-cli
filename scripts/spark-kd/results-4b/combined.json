@@ -1,0 +1,101 @@
+{
+  "bf16": {
+    "correct": 1563,
+    "total": 2000,
+    "suites": {
+      "arc_challenge": {
+        "accuracy_pct": 92.6,
+        "retained_pct": 100.0
+      },
+      "winogrande": {
+        "accuracy_pct": 63.4,
+        "retained_pct": 100.0
+      },
+      "hellaswag": {
+        "accuracy_pct": 83.8,
+        "retained_pct": 100.0
+      },
+      "mmlu": {
+        "accuracy_pct": 72.8,
+        "retained_pct": 100.0
+      }
+    },
+    "accuracy_pct": 78.15,
+    "retained_pct": 100.0,
+    "pilot_pass": true,
+    "vs_bf16": {
+      "newly_correct": 0,
+      "newly_wrong": 0,
+      "delta_points": 0.0,
+      "mcnemar_p": 1.0
+    }
+  },
+  "packed": {
+    "correct": 1532,
+    "total": 2000,
+    "suites": {
+      "arc_challenge": {
+        "accuracy_pct": 91.6,
+        "retained_pct": 98.92
+      },
+      "winogrande": {
+        "accuracy_pct": 63.4,
+        "retained_pct": 100.0
+      },
+      "hellaswag": {
+        "accuracy_pct": 82.2,
+        "retained_pct": 98.09
+      },
+      "mmlu": {
+        "accuracy_pct": 69.2,
+        "retained_pct": 95.05
+      }
+    },
+    "accuracy_pct": 76.6,
+    "retained_pct": 98.02,
+    "pilot_pass": true,
+    "vs_bf16": {
+      "newly_correct": 79,
+      "newly_wrong": 110,
+      "delta_points": -1.55,
+      "mcnemar_p": 0.028828
+    }
+  },
+  "distilled": {
+    "correct": 1540,
+    "total": 2000,
+    "suites": {
+      "arc_challenge": {
+        "accuracy_pct": 91.2,
+        "retained_pct": 98.49
+      },
+      "winogrande": {
+        "accuracy_pct": 64.0,
+        "retained_pct": 100.95
+      },
+      "hellaswag": {
+        "accuracy_pct": 83.0,
+        "retained_pct": 99.05
+      },
+      "mmlu": {
+        "accuracy_pct": 69.8,
+        "retained_pct": 95.88
+      }
+    },
+    "accuracy_pct": 77.0,
+    "retained_pct": 98.53,
+    "pilot_pass": true,
+    "vs_bf16": {
+      "newly_correct": 87,
+      "newly_wrong": 110,
+      "delta_points": -1.15,
+      "mcnemar_p": 0.116787
+    },
+    "vs_packed": {
+      "newly_correct": 29,
+      "newly_wrong": 21,
+      "delta_points": 0.4,
+      "mcnemar_p": 0.322236
+    }
+  }
+}

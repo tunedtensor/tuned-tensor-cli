@@ -24,6 +24,7 @@ type BundledPythonEntrypoint =
   | "abliterate.py"
   | "env_rl.py"
   | "benchmark.py"
+  | "compress.py"
   | "evaluate.py"
   | "prefetch.py"
   | "prefetch_dataset.py"

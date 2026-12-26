@@ -12,6 +12,11 @@ the **Cooking…** animation and elapsed time. The next update clears it.
 Dry runs, background jobs, JSON, redirected output, `--quiet` and `--verbose`
 skip the animation. Use `--no-color` to keep regular progress without motion.
 
+For the experimental fixed compression workflow, see
+[Quantization and self-distillation](local-runtime/compression.md).
+It uses `tt pipeline run --spec builtin:qwen35-4b-int4` and its own
+compression spec. The composable Pipeline v1 contract below is unchanged.
+
 Three local engines share that document version:
 
 - **Adapter** (default): LoRA SFT on a certified Hugging Face checkpoint.

@@ -2,11 +2,21 @@ import { relative } from "node:path";
 import { DatasetNotDownloadedError, huggingFaceDataset } from "./dataset-prefetch.js";
 import { validateBehaviorSpec } from "./local-project.js";
 import { validateLocalFineTuneInput } from "./orchestrator.js";
-import { loadProject } from "./project-workflow.js";
+import { loadForegroundProject } from "./project-workflow.js";
 
 /** Project readiness, including cached data when available. Never starts a download. */
 export async function validateProject(path: string, configPath: string | undefined, cwd: string, warn: (message: string) => void) {
-  const { input, spec, config, legacyConfigPath } = await loadProject(path, { config: configPath, warn });
+  const project = await loadForegroundProject(path, { config: configPath, warn });
+  if ("compression" in project) {
+    return {
+      ok: true, spec: project.spec, scope: "project", input_path: path,
+      engine: project.spec.engine, base_model: project.document.base_model, pipeline: "tt pipeline run --spec",
+      quantization: project.document.quantization,
+      distillation: project.document.distillation ? `${project.document.distillation.steps} steps` : "disabled",
+      questions: 8 * project.document.evaluation.examples_per_suite,
+    };
+  }
+  const { input, spec, config, legacyConfigPath } = project;
   const identity = { ok: true, spec, scope: "project", input_path: path };
   if (input.kind === "request") throw new Error("Expected a behavior spec.");
   if (input.kind !== "spec") {

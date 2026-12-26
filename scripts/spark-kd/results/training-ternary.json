@@ -1,0 +1,44 @@
+{
+  "train_prompts": 2872,
+  "validation_prompts": 119,
+  "train_tokens": 49152,
+  "validation_tokens": 2048,
+  "teacher_bytes": 3763650176,
+  "packed_bytes": 961046600,
+  "trainable": 7815168,
+  "selected_step": 96,
+  "history": [
+    {
+      "step": 0,
+      "kl_nats": 0.7494184970855713,
+      "top1_agreement": 0.6201171875
+    },
+    {
+      "step": 24,
+      "kl_nats": 0.27942103147506714,
+      "top1_agreement": 0.763671875
+    },
+    {
+      "step": 48,
+      "kl_nats": 0.225989431142807,
+      "top1_agreement": 0.78515625
+    },
+    {
+      "step": 72,
+      "kl_nats": 0.2093401849269867,
+      "top1_agreement": 0.802734375
+    },
+    {
+      "step": 96,
+      "kl_nats": 0.1971312016248703,
+      "top1_agreement": 0.802734375
+    }
+  ],
+  "rank": 8,
+  "lr": 0.00035,
+  "steps": 96,
+  "seed": 42,
+  "ternary": true,
+  "correction_bytes": 15663736,
+  "peak_cuda_bytes": 13918302208
+}

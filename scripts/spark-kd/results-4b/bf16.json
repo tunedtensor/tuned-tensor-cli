@@ -1,0 +1,39 @@
+{
+  "model": "Qwen/Qwen3.5-4B",
+  "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+  "adapter": null,
+  "strategy": "static",
+  "seed": 42,
+  "suites": {
+    "arc_challenge": {
+      "base": {
+        "correct": 231,
+        "total": 250,
+        "accuracy_pct": 92.4
+      }
+    },
+    "winogrande": {
+      "base": {
+        "correct": 155,
+        "total": 250,
+        "accuracy_pct": 62.0
+      }
+    },
+    "hellaswag": {
+      "base": {
+        "correct": 208,
+        "total": 250,
+        "accuracy_pct": 83.2
+      }
+    },
+    "mmlu": {
+      "base": {
+        "correct": 183,
+        "total": 250,
+        "accuracy_pct": 73.2
+      }
+    }
+  },
+  "duration_seconds": 311.79,
+  "cuda_device": "NVIDIA GB10"
+}

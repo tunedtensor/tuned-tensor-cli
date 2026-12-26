@@ -63,11 +63,11 @@ const SECTION_BLURBS: Record<SpecSection, string> = {
 };
 
 const SECTION_KEYS: Record<SpecSection, readonly string[]> = {
-  identity: ["name", "description", "engine", "base_model", "id"],
+  identity: ["name", "description", "engine", "base_model", "id", "revision", "version"],
   behavior: ["system_prompt", "guidelines", "constraints", "decision"],
   dataset: ["dataset_prebuilt"],
   examples: ["examples"],
-  training: ["hyperparameters", "foundation"],
+  training: ["hyperparameters", "foundation", "quantization", "distillation"],
   evaluation: ["evaluation"],
   runtime: ["runtime"],
   pipeline: ["pipeline"],
@@ -359,6 +359,11 @@ function renderExamples(view: ViewBuilder, spec: JsonObject, full: boolean): voi
 }
 
 function renderTraining(view: ViewBuilder, spec: JsonObject): void {
+  if (spec.engine === "compression") {
+    view.heading("training", "compression · local CUDA");
+    view.settingsGrid(flattenSettings({ quantization: spec.quantization, distillation: spec.distillation }));
+    return;
+  }
   const foundation = spec.engine === "foundation";
   const settings = foundation ? spec.foundation : spec.hyperparameters;
   view.heading("training", foundation
@@ -423,10 +428,10 @@ function renderHeader(view: ViewBuilder, input: SpecViewInput, spec: JsonObject)
   const examples = Array.isArray(spec.examples) ? spec.examples.length : 0;
   const dataset = datasetSource(spec);
   const facts = [
-    spec.engine === "foundation" ? "foundation" : spec.engine === "decision" ? "decision" : "adapter",
+    spec.engine === "compression" ? "compression" : spec.engine === "foundation" ? "foundation" : spec.engine === "decision" ? "decision" : "adapter",
     typeof spec.base_model === "string" ? truncateText(spec.base_model, view.width) : undefined,
     dataset ? truncateText(`dataset: ${dataset}`, view.width) : undefined,
-    `${examples} example${examples === 1 ? "" : "s"}`,
+    spec.engine === "compression" ? "local CUDA" : `${examples} example${examples === 1 ? "" : "s"}`,
     isObject(spec.runtime) && isObject(spec.runtime.gpu) ? "remote GPU" : undefined,
   ].filter((fact): fact is string => Boolean(fact));
   view.lines.push(...joinFitting(facts, view.width));
@@ -463,9 +468,13 @@ export function renderSpecView(input: SpecViewInput, options: SpecViewOptions = 
 
   if (!section) {
     renderHeader(view, input, spec);
-    renderBehavior(view, spec, false);
-    renderDataset(view, spec, false);
-    renderExamples(view, spec, false);
+    if (spec.engine === "compression") {
+      renderIdentity(view, spec, true);
+    } else {
+      renderBehavior(view, spec, false);
+      renderDataset(view, spec, false);
+      renderExamples(view, spec, false);
+    }
     renderTraining(view, spec);
     renderSettingsSection(view, spec, "evaluation", false);
     renderSettingsSection(view, spec, "runtime", false);
