@@ -24,6 +24,7 @@ import {
   resolveTrainingModel,
   TRAINING_MODELS,
 } from "../../src/local-runtime/model-registry.js";
+import { ADAPTER_MEMORY_PROFILES } from "../../src/local-runtime/capability-profiles.js";
 
 test("registry certifies the local Qwen, Gemma 4, GPT-OSS, Nemotron, and Muse Glimmer training paths", () => {
   assert.deepEqual(TRAINING_MODELS.map((model) => model.id), [
@@ -83,6 +84,10 @@ test("registry certifies the local Qwen, Gemma 4, GPT-OSS, Nemotron, and Muse Gl
   assert.equal(resolveTrainingModel("google/gemma-4-12B-it").defaultRevision, GEMMA_4_12B_REVISION);
   assert.equal(resolveTrainingModel("google/gemma-4-26B-A4B-it").defaultRevision, GEMMA_4_26B_A4B_REVISION);
   assert.equal(resolveTrainingModel("openai/gpt-oss-20b").defaultRevision, GPT_OSS_20B_REVISION);
+  assert.deepEqual(
+    ADAPTER_MEMORY_PROFILES.map((profile) => profile.id),
+    TRAINING_MODELS.map((model) => model.id),
+  );
 });
 
 test("certified config accepts all Tier A architectures and rejects cross-model mismatches", () => {

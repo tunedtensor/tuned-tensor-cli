@@ -96,22 +96,26 @@ class UpstreamLaunchTests(unittest.TestCase):
             self.assertEqual(args[args.index("--max-model-len") + 1], "128")
 
     def test_larger_models_use_their_upstream_tool_parsers(self):
-        for model, parser in [
-            ("Qwen/Qwen3.5-4B", "qwen3_xml"),
-            ("Qwen/Qwen3.5-9B", "qwen3_xml"),
-            ("Qwen/Qwen3.8-27B", "qwen3_xml"),
-            ("google/gemma-4-E4B-it", "gemma4"),
-            ("google/gemma-4-12B-it", "gemma4"),
-            ("google/gemma-4-26B-A4B-it", "gemma4"),
-            ("openai/gpt-oss-20b", "openai"),
-            ("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "qwen3_coder"),
-            ("meta-models/Muse-Glimmer-30B", "muse_glimmer"),
+        for model, parser, disable_thinking in [
+            ("Qwen/Qwen3.5-4B", "qwen3_xml", True),
+            ("Qwen/Qwen3.5-9B", "qwen3_xml", True),
+            ("Qwen/Qwen3.8-27B", "qwen3_xml", True),
+            ("google/gemma-4-E4B-it", "gemma4", True),
+            ("google/gemma-4-12B-it", "gemma4", True),
+            ("google/gemma-4-26B-A4B-it", "gemma4", True),
+            ("openai/gpt-oss-20b", "openai", False),
+            ("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "qwen3_coder", True),
+            ("meta-models/Muse-Glimmer-30B", "muse_glimmer", False),
         ]:
             with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
                 with patch.dict(os.environ, {"TT_BASE_MODEL": model, "TT_MODEL_NAME": "base"}, clear=True):
                     args = serve.build_vllm_args("/verified/snapshot", None, Path(tmp))
                 self.assertEqual(args[args.index("--tool-call-parser") + 1], parser)
                 self.assertIn("--enable-auto-tool-choice", args)
+                if disable_thinking:
+                    self.assertIn("--default-chat-template-kwargs", args)
+                else:
+                    self.assertNotIn("--default-chat-template-kwargs", args)
 
     def test_launch_uses_upstream_server_and_native_qwen_tools(self):
         with tempfile.TemporaryDirectory() as tmp:
