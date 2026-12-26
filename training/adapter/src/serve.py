@@ -125,12 +125,19 @@ def build_vllm_args(
     # Upstream model-specific parsers, not a TT parser or model-size heuristic.
     parser = {
         "Qwen/Qwen3.5-2B": "qwen3_xml",
+        "Qwen/Qwen3.5-4B": "qwen3_xml",
+        "Qwen/Qwen3.5-9B": "qwen3_xml",
+        "Qwen/Qwen3.8-27B": "qwen3_xml",
+        "google/gemma-4-E4B-it": "gemma4",
+        "google/gemma-4-12B-it": "gemma4",
+        "google/gemma-4-26B-A4B-it": "gemma4",
+        "openai/gpt-oss-20b": "openai",
         "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": "qwen3_coder",
         "meta-models/Muse-Glimmer-30B": "muse_glimmer",
     }.get(base)
     if parser:
         args += ["--enable-auto-tool-choice", "--tool-call-parser", parser]
-    if parser and base != "meta-models/Muse-Glimmer-30B":
+    if parser and base not in {"meta-models/Muse-Glimmer-30B", "openai/gpt-oss-20b"}:
         args += ["--default-chat-template-kwargs", '{"enable_thinking":false}']
     if adapter_path:
         config = json.loads((Path(adapter_path) / "adapter_config.json").read_text())

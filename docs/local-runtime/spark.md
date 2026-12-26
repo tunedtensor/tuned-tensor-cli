@@ -5,9 +5,10 @@
 > and use `tt`. Existing projects still work; `tt local …` remains a hidden alias.
 
 DGX Spark is the reference host for local text SFT with LoRA adapters. TT
-certifies `Qwen/Qwen3.5-2B` at snapshot
-`15852e8c16360a2fea060d615a32b45270f8a8fc`, the larger
-`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16` checkpoint, and
+certifies `Qwen/Qwen3.5-2B` (default), `Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-9B`,
+`Qwen/Qwen3.8-27B`, `google/gemma-4-E4B-it`, `google/gemma-4-12B-it`,
+`google/gemma-4-26B-A4B-it`, `openai/gpt-oss-20b`,
+`nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, and
 `meta-models/Muse-Glimmer-30B`.
 
 ## Check the host

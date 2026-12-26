@@ -97,6 +97,13 @@ class UpstreamLaunchTests(unittest.TestCase):
 
     def test_larger_models_use_their_upstream_tool_parsers(self):
         for model, parser in [
+            ("Qwen/Qwen3.5-4B", "qwen3_xml"),
+            ("Qwen/Qwen3.5-9B", "qwen3_xml"),
+            ("Qwen/Qwen3.8-27B", "qwen3_xml"),
+            ("google/gemma-4-E4B-it", "gemma4"),
+            ("google/gemma-4-12B-it", "gemma4"),
+            ("google/gemma-4-26B-A4B-it", "gemma4"),
+            ("openai/gpt-oss-20b", "openai"),
             ("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16", "qwen3_coder"),
             ("meta-models/Muse-Glimmer-30B", "muse_glimmer"),
         ]:

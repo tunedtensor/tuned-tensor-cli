@@ -8,8 +8,9 @@ provider and credentials the user configures.
 
 The local adapter runtime boundary is text SFT of a registry-certified
 Transformers causal LM into a LoRA adapter on CUDA. Certified checkpoints
-are `Qwen/Qwen3.5-2B` (pinned to Hugging Face snapshot
-`15852e8c16360a2fea060d615a32b45270f8a8fc`),
+are `Qwen/Qwen3.5-2B` (default), `Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-9B`,
+`Qwen/Qwen3.8-27B`, `google/gemma-4-E4B-it`, `google/gemma-4-12B-it`,
+`google/gemma-4-26B-A4B-it`, `openai/gpt-oss-20b`,
 `nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16`, and
 `meta-models/Muse-Glimmer-30B`. Muse Glimmer is a vision-language checkpoint
 whose text tower is loaded through `AutoModelForImageTextToText` (its text
