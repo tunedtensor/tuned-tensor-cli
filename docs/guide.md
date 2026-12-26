@@ -1,4 +1,4 @@
-# Tuned Tensor guide
+# TT guide
 
 [Install TT](install.md) · [First LoRA run](#quick-start) · [Laptop training](#train-a-decision-model-on-your-laptop) · [Commands](#everyday-commands) · [Development](#development)
 

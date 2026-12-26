@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tunedtensor.com/schemas/pipeline-v1.schema.json",
-  "title": "Tuned Tensor Pipeline v1",
+  "title": "TT Pipeline v1",
   "description": "Portable ordered pipeline document. Semantic dependency and placement validation is performed by parsePipeline().",
   "type": "object",
   "additionalProperties": false,

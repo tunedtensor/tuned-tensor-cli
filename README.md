@@ -1,4 +1,4 @@
-# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> Tuned Tensor (TT)
+# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> TT
 
 TT is an open-source CLI for training small models on your own hardware.
 

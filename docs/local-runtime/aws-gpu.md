@@ -83,7 +83,7 @@ GPU/driver, uv, rsync 3.2+, bash, setsid, and GNU timeout. TT
 copies the bundled Python source and lockfile and runs that exact runtime
 with `uv run --frozen`; there is no separate training image or Step Functions
 pipeline. Internet access on the instance is needed to install the locked
-runtime. No Tuned Tensor account is involved.
+runtime. No TT account is involved.
 
 `profile` and `region` are optional. AWS CLI uses its normal credential chain,
 including environment credentials, configured profiles and SSO. For SSO, log
@@ -252,7 +252,7 @@ terminate or resize instances, request quotas, choose fallback instances or
 fall back to another account. An AWS profile alone cannot create capacity.
 The instance remains running after the job; its lifecycle is yours to manage.
 
-Tuned Tensor does not run a hosted training service. GPU work runs only on
+TT does not run a hosted training service. GPU work runs only on
 machines you own or rent.
 
 ## Troubleshooting a first run
