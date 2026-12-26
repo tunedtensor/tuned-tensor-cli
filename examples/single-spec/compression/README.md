@@ -23,7 +23,12 @@ environment. No additional scripts or training data files are needed.
 
 In `report.json`, compare the `combined` scores for `bf16`, `packed` and
 `distilled`. Each covers the same 2,000 multiple-choice questions.
-The original DGX Spark experiment scored 78.15%, 76.60% and 77.00%.
+On a DGX Spark, the first run scored 78.15%, 76.60% and 77.00%.
+The repeat scored 78.15%, 76.60% and 76.55% on the same questions.
+The packed weights matched byte for byte. The trained correction differed.
+See [both reports](https://github.com/tunedtensor/TT/tree/v0.36.0/scripts/spark-kd/results-4b)
+or [try the published weights](https://huggingface.co/tunedtensor/Qwen3.5-4B-TT-INT4-KD).
+
 The pilot requires at least 95% of the teacher score overall and 90% in
 each suite. A completed run can fall below those targets. Inspect
 `distilled.vs_packed` to see whether training added value.

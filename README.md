@@ -1,8 +1,11 @@
-# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> TT
+# <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> Tuned Tensor (TT)
 
-**Fine-tune open models on hardware you control.** Describe the behavior you
-want in one file, and `tt` prepares the data, trains, compares the tuned model
-with its base, and serves it — from your own terminal.
+TT is an open-source CLI for fine-tuning and evaluating language models on
+hardware you control. Keep your examples, training settings and tests in a
+`tunedtensor.json` spec. When you change the base model, rerun the same
+pipeline and check which answers improved and which got worse.
+
+[Install TT](#install) · [Train a decision model on a laptop](#train-a-decision-model-on-your-laptop) · [Reproduce the DGX Spark experiment](#reproduce-the-dgx-spark-experiment) · [Browse community specs](https://github.com/tunedtensor/community-specs)
 
 ```bash
 tt init --name "Support triage" --model Qwen/Qwen3.5-2B   # 1. describe the behavior
@@ -17,9 +20,8 @@ Free and open source (Apache-2.0). No account, sign-in, hosted service or usage 
 
 - **One file is the source of truth.** `tunedtensor.json` holds the system
   prompt, rules, examples and training settings. Edit it, rerun, compare.
-- **Proof, not vibes.** Adapter and decision runs evaluate the tuned model
-  against its base model on held-out examples and report the deltas and
-  regressions, so you know whether tuning helped.
+- **Compare before and after.** Adapter and decision runs score the base
+  and tuned models on the same held-out examples.
 - **Your data stays yours.** Specs, datasets, runs and weights stay on your
   machines. Train on a local NVIDIA GPU or an existing GPU instance in your own
   AWS account. Small decision models also train on CPU or Apple Silicon.
@@ -40,6 +42,7 @@ Free and open source (Apache-2.0). No account, sign-in, hosted service or usage 
 | **Adapter** (default) | LoRA fine-tuning of an open chat model, such as `Qwen/Qwen3.5-2B`, with optional [reinforcement learning](docs/local-runtime/adapter-rl.md) or [refusal-direction abliteration](docs/local-runtime/abliteration.md) | NVIDIA CUDA, local or AWS for supervised training. RL and abliteration require local CUDA |
 | **Decision** | A small classifier-style model that picks a label, answers yes/no or gives a score, with a probability per label | CPU, Apple MPS or CUDA |
 | **Foundation** | A small GPT and tokenizer trained from scratch, for learning and experiments | NVIDIA CUDA, local or AWS |
+| **[Compression](docs/local-runtime/compression.md)** (experimental) | Compare Qwen3.5-2B or 4B before and after 4-bit quantization and optional knowledge distillation | Local NVIDIA CUDA with BF16 support |
 
 See [hardware and platform support](docs/hardware.md) for what each platform can run.
 
@@ -111,6 +114,33 @@ tt pipeline run --spec tunedtensor.json
 tt runs list
 tt runs report <run-id>
 ```
+
+## Reproduce the DGX Spark experiment
+
+Does knowledge distillation help after 4-bit quantization? On one NVIDIA DGX
+Spark (GB10), we ran Qwen3.5-4B twice on the same 2,000 multiple-choice
+questions. Training recovered eight answers on the first run and cost one
+on the second, compared with 4-bit alone.
+
+| Qwen3.5-4B | Text weights on disk | Correct in run 1 | Correct in run 2 |
+| --- | ---: | ---: | ---: |
+| BF16 | 8.41 GB | 1,563 | 1,563 |
+| 4-bit | 2.37 GB | 1,532 | 1,532 |
+| 4-bit with distillation | 2.40 GB | 1,540 | 1,531 |
+
+Preview the bundled spec with TT 0.36.0 or later. The preview needs no GPU
+and downloads no weights.
+
+```bash
+tt pipeline run --spec builtin:qwen35-4b-int4 --dry-run
+```
+
+Remove `--dry-run` to train the correction and score all three variants on a local
+BF16-capable CUDA GPU with `uv` installed. TT unpacks the weights to BF16
+for evaluation. The file sizes above tell you how much disk space you save.
+They don't tell you how much RAM you need or how fast inference will be.
+
+[Spec and hardware requirements](examples/single-spec/compression/) · [Both runs and scoring method](https://github.com/tunedtensor/TT/tree/v0.36.0/scripts/spark-kd/results-4b) · [Weights on Hugging Face](https://huggingface.co/tunedtensor/Qwen3.5-4B-TT-INT4-KD)
 
 ## Export a smaller model
 
