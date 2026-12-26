@@ -1,6 +1,6 @@
 {
   "name": "@tuned-tensor/cli",
-  "version": "0.38.0",
+  "version": "0.37.0",
   "description": "TT is an open-source CLI for fine-tuning, evaluating and serving models on hardware you control.",
   "repository": {
     "type": "git",

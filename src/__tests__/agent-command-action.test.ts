@@ -129,7 +129,6 @@ it("builds the exact argv for every direct route and rejects extra flags", async
     init: ["--output", "example.json"],
     "runs benchmark": ["out", "--batch-size", "1"],
     "models quantize": ["out", "--output", "compact", "--check-holdout", "--format", "onnx-int8"],
-    "models reply": ["out", "--prompt", "Two plus two?", "--max-tokens", "16"],
     "models predict": ["out", "--input", "in.jsonl", "--min-confidence", "0.8"],
     "datasets redact": request.args,
     "datasets prepare": ["in.jsonl", "--spec", "tunedtensor.json", "--output", "next.json"],

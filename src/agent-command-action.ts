@@ -51,8 +51,6 @@ export const commandPolicies = new Map<string, Policy>([
   ["models quantize", { positional: ["dir"], flags: { "--output": "newDir", "--base": "dir",
     "--tokenizer": "file", "--format": "value", "--check-holdout": "switch" },
     notice: "Writes a separate local model. Decision exports include the saved question. GGUF uses the configured llama.cpp checkout and may load a pinned cached base." }],
-  ["models reply", { positional: ["dir"], flags: { "--prompt": "value", "--max-tokens": "value" },
-    notice: "Loads a local Muse INT4 checkpoint on the GPU and generates one response." }],
   ["models predict", { positional: ["dir"], flags: { ...textFlags, "--input": "file", "--batch-size": "value",
     "--min-confidence": "value", "--fallback": "value" } }],
   ["datasets redact", { positional: ["file"], flags: { ...textFlags, "--output": "new" }, notice: maskNotice }],
@@ -172,12 +170,11 @@ export async function prepareCommand(root: string, raw: unknown) {
   if (command === "datasets prepare") required("--spec");
   if (command === "models quantize") required("--output");
   if (command === "models predict") required("--input");
-  if (command === "models reply") required("--prompt");
   if (command === "agent configure") { required("--provider"); required("--model"); }
   if (values.has("--patterns-only") && values.has("--pii-model")) throw new Error("Choose one masking method.");
   if (command === "datasets redact" && !values.has("--pii-model")) required("--patterns-only");
   if (values.has("--fallback")) required("--min-confidence");
-  for (const [key, max] of [["--port", 65535], ["--batch-size", 256], ["--max-tokens", 4096], ["--lines", 10000]] as const) {
+  for (const [key, max] of [["--port", 65535], ["--batch-size", 256], ["--lines", 10000]] as const) {
     const n = Number(values.get(key));
     if (values.has(key) && (!Number.isInteger(n) || n < 1 || n > max)) throw new Error("Invalid " + key);
   }
@@ -195,7 +192,7 @@ export async function prepareCommand(root: string, raw: unknown) {
   const usesSpec = ["doctor", "datasets verify", "models verify-base", "validate"].includes(command);
   if (usesSpec
       || (command.startsWith("runs ") && command !== "runs benchmark")
-      || (command.startsWith("models ") && command !== "models predict" && command !== "models quantize" && command !== "models reply")) {
+      || (command.startsWith("models ") && command !== "models predict" && command !== "models quantize")) {
     const file = usesSpec ? positional[0] ?? "tunedtensor.json" : "tunedtensor.json";
     if (!inputs[file]) await check(file, "optional");
     await check(join(dirname(file), "local-runner.json"), "optional");
