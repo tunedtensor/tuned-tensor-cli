@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-26
+
+### Changed
+
+- Point npm metadata, installation guides and Windows release links to
+  [tunedtensor/TT](https://github.com/tunedtensor/TT). The npm package remains
+  `@tuned-tensor/cli` and the command remains `tt`.
+- Score multiple-choice benchmark predictions in batches on the GPU.
+
 ## [0.35.0] - 2026-12-24
 
 ### Added
