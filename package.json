@@ -1,6 +1,6 @@
 {
   "name": "@tuned-tensor/cli",
-  "version": "0.35.1",
+  "version": "0.35.2",
   "description": "TT is an open-source CLI for fine-tuning, evaluating and serving models on hardware you control.",
   "repository": {
     "type": "git",
@@ -74,10 +74,10 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
-    "@earendil-works/pi-agent-core": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-coding-agent": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
+    "@earendil-works/pi-agent-core": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
     "@tuned-tensor/pipeline-contract": "1.1.0",
     "chalk": "^6.0.0",
     "cli-table3": "^0.6.5",
@@ -98,9 +98,6 @@
   "overrides": {
     "@tuned-tensor/pipeline-contract": {
       "zod": "4.6.7"
-    },
-    "@earendil-works/pi-coding-agent": {
-      "minimatch": "11.0.12"
     },
     "esbuild": "0.28.2"
   },
