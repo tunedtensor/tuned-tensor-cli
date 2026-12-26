@@ -9,6 +9,7 @@ import { runCompressionPipeline } from "../local-runtime/compression-runner.js";
 import * as prefetch from "../local-runtime/prefetch.js";
 import * as datasets from "../local-runtime/benchmark-datasets.js";
 import * as processes from "../local-runtime/process-runner.js";
+import { buildBundledPythonCommand } from "../local-runtime/process-runner.js";
 import { setJsonMode } from "../output.js";
 import { inspectLocalSpec } from "../spec-workspace.js";
 
@@ -105,5 +106,25 @@ describe("compression spec", () => {
     expect(data).toHaveBeenCalledWith(expect.objectContaining({ calibration: enabled }));
     expect(await readFile(join(out, "tunedtensor.json"), "utf8")).toBe(JSON.stringify(spec));
     expect(result.combined.packed.total).toBe(2000);
+  });
+});
+
+describe("Muse Glimmer 1.5 compression", () => {
+  it("pins the text compression example without certifying unrelated training workflows", async () => {
+    const path = foregroundSpecPath("builtin:muse15-30b-int4");
+    const run = await loadForegroundProject(path);
+    if (!("compression" in run)) throw new Error("expected compression");
+    expect(run.document).toMatchObject({
+      base_model: "meta-models/Muse-Glimmer-1.5-30B",
+      revision: "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa",
+      quantization: "int4", distillation: null, evaluation: { ...original.evaluation, generated: "muse-512" },
+    });
+    expect(run.plan.steps.map(step => step.id)).toEqual(["prefetch", "quantize", "benchmark", "compare"]);
+    expect(buildBundledPythonCommand("compress.py", ["--muse-512"]).commandArgs).toContain("muse-eval");
+    expect(buildBundledPythonCommand("compress.py").commandArgs).not.toContain("muse-eval");
+    for (const patch of [{ revision: original.revision }, { quantization: "int4-ternary-up" }, { distillation: original.distillation }]) {
+      await writeFile(file, JSON.stringify({ ...run.document, ...patch }));
+      await expect(loadForegroundProject(file)).rejects.toThrow();
+    }
   });
 });

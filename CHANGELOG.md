@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-26
+
+### Added
+
+- Compress Muse Glimmer 1.5 30B text weights to INT4 with
+  `tt pipeline run --spec builtin:muse15-30b-int4`. Compare the original
+  and the saved weights on 2,000 multiple-choice questions and 512 generated
+  answers. The included prompt runner reconstructs BF16 weights.
+
+### Fixed
+
+- Verify cached Hugging Face files against the repository checksum when
+  the cache links to shared objects with different internal IDs.
+
 ## [0.36.0] - 2026-12-26
 
 ### Added

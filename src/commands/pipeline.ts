@@ -159,6 +159,7 @@ function outputCompressionPlan(plan: CompressionProject["plan"], dryRun = false)
   const kd = plan.distillation;
   if (kd) console.log(`Distillation: ${kd.steps} steps, rank ${kd.rank}, learning rate ${kd.learning_rate}, ${kd.dataset}`);
   console.log(`Benchmark: ${8 * plan.evaluation.examples_per_suite} questions across two disjoint samples`);
+  if (plan.evaluation.generated) console.log("Plus 512 generated answers across BFCL, CRUXEval, GSM8K and IFEval");
   console.log(plan.steps.map(step => step.id).join(" → "));
 }
 
@@ -262,7 +263,7 @@ export function registerPipelineCommands(parent: Command): void {
     .description("Run training or preview it with --dry-run")
     .option("--dry-run", "Resolve and display only; never execute or transfer")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
-    .option("--spec <path>", "Local spec or builtin:qwen35-4b-int4", DEFAULT_SPEC_FILE)
+    .option("--spec <path>", "Local spec, builtin:qwen35-4b-int4 or builtin:muse15-30b-int4", DEFAULT_SPEC_FILE)
     .option("--config <path>", "Local runtime config")
     .option("--output <path>", "Foundation, decision or compression run directory (must not already exist)")
     .option("--resume <path>", "Resume a foundation or adapter run directory")
@@ -282,8 +283,16 @@ export function registerPipelineCommands(parent: Command): void {
         for (const [name, score] of Object.entries(result.combined)) {
           if (score) console.log(`${name}: ${score.correct}/${score.total} (${score.accuracy_pct}%), ${score.retained_pct}% retained, ${score.pilot_pass ? "pass" : "below target"}`);
         }
+        if (result.generated) {
+          for (const [name, score] of Object.entries(result.generated.combined)) {
+            if (score) console.log(`Generated ${name}: ${score.correct}/512, ${score.retained_pct}% retained`);
+          }
+        }
         const { teacher_bytes, packed_bytes, correction_bytes = 0 } = result.training;
         const gb = (bytes: number) => (bytes / 1e9).toFixed(3);
+        if (result.training.bundle_bytes !== undefined) {
+          console.log(`Student folder: ${gb(result.training.bundle_bytes)} GB including tokenizer and configuration`);
+        }
         console.log(`Text weights: ${gb(teacher_bytes)} GB → ${gb(packed_bytes + correction_bytes)} GB on disk (BF16 reload)`);
         console.log(`Student: ${result.model_dir}`);
         printSuccess(`Compression completed. Report: ${result.report_path}`);

@@ -100,6 +100,7 @@ export function buildBundledPythonCommand(
     "--project",
     bundledProject,
     ...(entrypoint === "quantize.py" ? ["--group", "gguf"] : []),
+    ...(entrypoint === "compress.py" && args.includes("--muse-512") ? ["--group", "muse-eval"] : []),
     "python",
     target,
     ...args,

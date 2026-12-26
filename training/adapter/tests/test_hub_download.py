@@ -150,6 +150,23 @@ class CacheTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 write_ref(repository, "../../escape", "f" * 40)
 
+    def test_shared_cache_checks_repository_etag(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shared = root / ("e" * 64)
+            shared.write_bytes(b"hello")
+            repo_blob = root / "blobs" / hashlib.sha256(b"hello").hexdigest()
+            repo_blob.parent.mkdir()
+            try:
+                repo_blob.symlink_to(shared)
+                (root / "snapshot").symlink_to(Path("blobs") / repo_blob.name)
+            except OSError:
+                self.skipTest("symlinks unavailable")
+            self.assertTrue(verify_blob(root / "snapshot"))
+            shared.write_bytes(b"tampered")
+            with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+                verify_blob(root / "snapshot")
+
     def test_blob_verification_detects_corruption(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

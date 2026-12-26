@@ -101,11 +101,17 @@ export async function loadProject(path: string, options: ProjectOptions & { conf
   return resolveProject(path, source, { ...options, legacy: input => readLegacyConfig(path, options.config, input) });
 }
 
-// Foreground runs accept a local file or a named spec shipped in the package.
-// Resolve one immutable copy for planning, validation and execution.
+const compressionExamples = new Map([
+  ["builtin:qwen35-4b-int4", "tunedtensor.json"],
+  ["builtin:muse15-30b-int4", "muse-glimmer-1.5/tunedtensor.json"],
+
+]);
+
+// Resolve a local file or an immutable spec shipped in the package.
 export function foregroundSpecPath(spec: string): string {
-  return spec === "builtin:qwen35-4b-int4"
-    ? join(localRuntimePackageRoot(import.meta.url), "examples/single-spec/compression/tunedtensor.json")
+  const example = compressionExamples.get(spec);
+  return example
+    ? join(localRuntimePackageRoot(import.meta.url), "examples/single-spec/compression", example)
     : resolve(spec);
 }
 

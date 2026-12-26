@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { defaultBaseModelRevision } from "./model-registry.js";
 
+const MUSE = "meta-models/Muse-Glimmer-1.5-30B";
+const MUSE_REVISION = "4bc2b4050e6e7ea0d989131dbe55d7eb5b1a72aa";
+
 // Version 1 is the fixed paired Spark protocol. No executable code, external
 // paths or arbitrary model repositories can be supplied by a shared spec.
 export const compressionSpecSchema = z.strictObject({
   engine: z.literal("compression"),
   version: z.literal(1),
   name: z.string().trim().min(1).max(128),
-  base_model: z.enum(["Qwen/Qwen3.5-2B", "Qwen/Qwen3.5-4B"]),
+  base_model: z.enum(["Qwen/Qwen3.5-2B", "Qwen/Qwen3.5-4B", MUSE]),
   revision: z.string().regex(/^[0-9a-f]{40}$/),
   quantization: z.enum(["int4", "int4-ternary-up"]),
   distillation: z.strictObject({
@@ -18,11 +21,16 @@ export const compressionSpecSchema = z.strictObject({
   }).nullable(),
   evaluation: z.strictObject({
     suites: z.tuple([z.literal("arc_challenge"), z.literal("winogrande"), z.literal("hellaswag"), z.literal("mmlu")]),
+    generated: z.literal("muse-512").optional(),
     examples_per_suite: z.number().int().min(16).max(250),
     seeds: z.tuple([z.literal(42), z.literal(2026)]),
   }),
-}).refine(spec => spec.revision === defaultBaseModelRevision(spec.base_model), {
-  path: ["revision"], message: "Compression requires the certified revision for this base model.",
+}).refine(spec => !spec.evaluation.generated || spec.base_model === MUSE, {
+  path: ["evaluation", "generated"], message: "The generated test requires Muse Glimmer 1.5.",
+}).refine(spec => spec.revision === (spec.base_model === MUSE ? MUSE_REVISION : defaultBaseModelRevision(spec.base_model)), {
+  path: ["revision"], message: "Compression requires the pinned revision for this base model.",
+}).refine(spec => spec.base_model !== MUSE || (spec.quantization === "int4" && spec.distillation === null), {
+  message: "Muse Glimmer 1.5 requires INT4 with distillation set to null.",
 });
 
 export type CompressionSpec = z.infer<typeof compressionSpecSchema>;

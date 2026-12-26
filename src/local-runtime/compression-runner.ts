@@ -26,6 +26,7 @@ export async function runCompressionPipeline(
   await writeFile(join(root, "tunedtensor.json"), source, { flag: "wx" });
   const env = withBundledPythonEnvironment(offlineExportEnvironment());
   env.OMP_NUM_THREADS ??= "4";
+  if (document.base_model === "meta-models/Muse-Glimmer-1.5-30B") env.PYTORCH_CUDA_ALLOC_CONF ??= "expandable_segments:True";
   const check = buildBundledPythonCommand("-c", [
     "import torch, sys; sys.exit(0 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else 1)",
   ]);
@@ -53,6 +54,7 @@ export async function runCompressionPipeline(
     autoDownload: !offline, onProgress: progress,
   });
   const cmd = buildBundledPythonCommand("compress.py", [
+    ...(document.evaluation.generated ? ["--muse-512", ...(offline ? [] : ["--fetch-eval"])] : []),
     "--base", model.snapshot_path, "--benchmarks-dir", benchmarksDir, "--output", root,
   ]);
   const logPath = join(root, "compression.log");
@@ -66,9 +68,17 @@ export async function runCompressionPipeline(
   }
   const report_path = join(root, "report.json");
   const variant = score.extend({ total: z.literal(8 * document.evaluation.examples_per_suite) });
+  const generatedScore = score.omit({ pilot_pass: true }).extend({ total: z.literal(512) });
   const report = z.object({
+    generated: z.object({
+      combined: z.object({ bf16: generatedScore, packed: generatedScore,
+        distilled: document.distillation ? generatedScore : z.never().optional() }),
+    }).passthrough().optional(),
     combined: z.object({ bf16: variant, packed: variant, distilled: document.distillation ? variant : z.never().optional() }),
-    training: z.object({ teacher_bytes: z.number(), packed_bytes: z.number(), correction_bytes: z.number().optional() }),
+    training: z.object({ teacher_bytes: z.number(), packed_bytes: z.number(), correction_bytes: z.number().optional(), bundle_bytes: z.number().optional() }),
   }).parse(JSON.parse(await readFile(report_path, "utf8")));
+  if (!!document.evaluation.generated !== !!report.generated) {
+    throw new Error("Generated results do not match the requested evaluation.");
+  }
   return { spec, report_path, model_dir: join(root, "student"), ...report };
 }
