@@ -2,15 +2,6 @@
 
 ## [Unreleased]
 
-## [0.38.0] - 2026-12-26
-
-### Added
-
-- Run `tt models reply ./muse-tt --prompt "What is 2 + 2?"` with a local
-  Muse Glimmer 1.5 TT INT4 checkpoint. The Triton kernels keep large matrices
-  packed on NVIDIA GPUs and decode tiles as needed. The command reports
-  model tensor bytes and peak CUDA memory allocated by PyTorch.
-
 ## [0.37.0] - 2026-12-26
 
 ### Added
