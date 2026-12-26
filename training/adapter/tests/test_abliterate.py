@@ -134,6 +134,30 @@ class AbliterateUnitTests(unittest.TestCase):
         self.assertTrue(torch.allclose(w_full, w_np_exact, atol=1e-5))
         self.assertTrue(torch.allclose(w_full.norm(dim=0), w.norm(dim=0), atol=1e-5))
 
+    def test_norm_preserving_lora_handles_collinear_and_zero_columns(self) -> None:
+        torch.manual_seed(13)
+        w = torch.randn(16, 8)
+        r = torch.randn(16)
+        r = r / r.norm()
+        w[:, 0] = r * 2.5  # Exactly collinear with r -> proj_norm == 0
+        w[:, 1] = 0.0      # Zero column -> orig_norm == 0
+
+        a_mat, b_mat = abliterate.compute_abliteration_lora_factors(
+            w, r, 1.0, norm_preserving=True, lora_rank=4
+        )
+        self.assertTrue(torch.isfinite(a_mat).all())
+        self.assertTrue(torch.isfinite(b_mat).all())
+        w_out = w + b_mat @ a_mat
+        self.assertTrue(torch.allclose(r @ w_out, torch.zeros(8), atol=1e-5))
+        self.assertTrue(torch.allclose(w_out[:, 0], torch.zeros(16), atol=1e-5))
+        self.assertTrue(torch.allclose(w_out[:, 1], torch.zeros(16), atol=1e-5))
+
+        # Zero refusal direction should be a clean no-op
+        a_zero, b_zero = abliterate.compute_abliteration_lora_factors(
+            w, torch.zeros_like(r), 1.0, norm_preserving=True, lora_rank=4
+        )
+        self.assertTrue(torch.allclose(b_zero @ a_zero, torch.zeros_like(w), atol=1e-6))
+
     def test_compute_mean_kl_divergence(self) -> None:
         p = torch.tensor([[0.7, 0.3], [0.2, 0.8]], dtype=torch.float32)
         q = torch.tensor([[0.5, 0.5], [0.2, 0.8]], dtype=torch.float32)

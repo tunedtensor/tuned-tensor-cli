@@ -399,20 +399,28 @@ def compute_abliteration_lora_factors(
     w_orth = w_f - torch.matmul(r_f.unsqueeze(1), comp)
     w_proj = w_f - strength * torch.matmul(r_f.unsqueeze(1), comp)
     orig_norm = w_f.norm(dim=0, keepdim=True)
-    proj_norm = w_proj.norm(dim=0, keepdim=True).clamp_min(1e-8)
-    scale = orig_norm / proj_norm
+    proj_norm = w_proj.norm(dim=0, keepdim=True)
+    safe_rescale = (orig_norm > 1e-8) & (proj_norm > 1e-4 * orig_norm)
+    scale = torch.where(
+        safe_rescale,
+        orig_norm / proj_norm.clamp_min(1e-8),
+        torch.ones_like(orig_norm),
+    )
 
     b0 = r_f.unsqueeze(1)  # [d_out, 1]
     a0 = comp * ((1.0 - strength) * scale - 1.0)  # [1, d_in]
 
     w_orth_delta = w_orth * (scale - 1.0)
     k_res = min(lora_rank - 1, w_f.shape[0], w_f.shape[1])
-    u, s, vh = torch.linalg.svd(w_orth_delta, full_matrices=False)
-    b_res = u[:, :k_res] * s[:k_res].unsqueeze(0)
-    a_res = vh[:k_res, :]
-
-    b_mat = torch.cat([b0, b_res], dim=1)
-    a_mat = torch.cat([a0, a_res], dim=0)
+    if k_res > 0 and float(w_orth_delta.abs().max().item()) > 1e-12:
+        u, s, vh = torch.linalg.svd(w_orth_delta, full_matrices=False)
+        b_res = u[:, :k_res] * s[:k_res].unsqueeze(0)
+        a_res = vh[:k_res, :]
+        b_mat = torch.cat([b0, b_res], dim=1)
+        a_mat = torch.cat([a0, a_res], dim=0)
+    else:
+        b_mat = b0
+        a_mat = a0
 
     if b_mat.shape[1] < lora_rank:
         pad = lora_rank - b_mat.shape[1]
@@ -448,6 +456,8 @@ def collect_next_token_logprobs(
             encoded = {k: v.to(target_device) for k, v in encoded.items()}
             logits = model(**encoded, use_cache=False, **forward_kwargs).logits[:, -1, :].to(torch.float32)
             batches.append(F.log_softmax(logits, dim=-1).cpu())
+    if target_device.type == "cuda":
+        torch.cuda.empty_cache()
     return batches
 
 
