@@ -1,3 +1,4 @@
+import { compressionSpecSchema, isCompressionSpec } from "./local-runtime/compression-spec.js";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, mkdir, open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
@@ -20,6 +21,10 @@ function isObject(value: unknown): value is Record<string, unknown> {
 /** Parse once for review; retain the original document so edits preserve its fields. */
 function validateDocument(document: unknown, path: string): SpecValidation {
   try {
+    if (isCompressionSpec(document)) {
+      compressionSpecSchema.parse(document);
+      return { valid: true, errors: [], warnings: [] };
+    }
     const input = parseLocalRunInput(document, path);
     const result = validateBehaviorSpec(input);
     if (result.valid) pipelineForRunInput(input);

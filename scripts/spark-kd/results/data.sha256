@@ -1,0 +1,5 @@
+062fe98a0d64b0bb86b43ee49faf8de6b4c02417f0b4a6b7f9607208c6f1a9d6  ../benchmarks/arc_challenge/test.jsonl
+34f0a22749f3986249b0629ff05ae298ebb2b14f93ac8499aa673626548626c7  ../benchmarks/winogrande/validation.jsonl
+5beba6d84769892c7ee13859caee702a34c5b1178c11add46f08c84bb1fa9d01  ../benchmarks/hellaswag/validation.jsonl
+903179ca496c3a80683685a3e4bcec761d2826df64682892cde15def955f6e7d  ../benchmarks/mmlu/test.jsonl
+98c8b04154cecaba96c419271116b653a5b1b4d487c53d2c7003582f17487658  ../benchmarks/harmless_alpaca/train.jsonl

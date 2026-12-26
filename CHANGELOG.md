@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-26
+
+### Added
+
+- Run an experimental local compression pipeline with
+  `tt pipeline run --spec builtin:qwen35-4b-int4`. Quantize Qwen3.5 text
+  weights, optionally train a low-rank correction and compare both variants
+  with BF16 on matched benchmark questions. The custom loader expands the
+  weights to BF16 for evaluation.
+- Add certified adapter model revisions for Qwen, Gemma and GPT-OSS.
+- Add norm-preserving orthogonal LoRA and harmless KL drift reporting
+  to the adapter abliteration workflow.
+
 ### Changed
 
 - Move the Pipeline v1 contract into TT and include its JSON Schema with the

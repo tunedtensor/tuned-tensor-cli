@@ -260,6 +260,7 @@ function commandContract(entry: CatalogCommand) {
       ...(path === "pipeline run" ? { variants: {
         dry_run: ["dry_run", "version", "steps"], adapter: ["request", "report", "artifactDir"],
         foundation: ["report_path", "spec"], decision: ["report_path", "spec"],
+        compression: ["report_path", "spec", "model_dir", "combined", "training"],
       } } : {}),
     },
     errors: { codes: local ? ["LOCAL_CLI_ERROR", "CLI_ERROR"] : ["CLI_ERROR"],

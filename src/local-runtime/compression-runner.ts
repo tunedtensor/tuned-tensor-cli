@@ -1,0 +1,74 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { z } from "zod";
+import { ensureBenchmarkDatasets } from "./benchmark-datasets.js";
+import { offlineExportEnvironment } from "./huggingface-cache.js";
+import { parseLocalRunnerConfig } from "./orchestrator.js";
+import { prefetchBaseModel } from "./prefetch.js";
+import { buildBundledPythonCommand, runLoggedProcess, withBundledPythonEnvironment } from "./process-runner.js";
+import type { CompressionProject } from "./project-workflow.js";
+
+const score = z.object({
+  accuracy_pct: z.number(), retained_pct: z.number(), pilot_pass: z.boolean(),
+  correct: z.number().int(), total: z.number().int(),
+}).passthrough();
+
+export async function runCompressionPipeline(
+  project: CompressionProject,
+  output?: string,
+  progress?: (line: string) => void,
+) {
+  const { document, source, spec } = project;
+  const root = resolve(output ?? join(".tuned-tensor", "compression-runs", randomUUID()));
+  await mkdir(dirname(root), { recursive: true });
+  await mkdir(root, { mode: 0o700 });
+  await writeFile(join(root, "tunedtensor.json"), source, { flag: "wx" });
+  const env = withBundledPythonEnvironment(offlineExportEnvironment());
+  env.OMP_NUM_THREADS ??= "4";
+  const check = buildBundledPythonCommand("-c", [
+    "import torch, sys; sys.exit(0 if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else 1)",
+  ]);
+  progress?.("Checking local CUDA and BF16 support");
+  const checkLog = join(root, "preflight.log");
+  const hardware = await runLoggedProcess({
+    command: check.command, commandArgs: check.commandArgs, env, logPath: checkLog, stage: "preflight",
+  });
+  if (hardware.exitCode !== 0) {
+    throw new Error(`Compression requires a local BF16-capable CUDA GPU and TT's locked runtime. See ${checkLog}.`);
+  }
+  const offline = /^(1|true|yes|on)$/i.test(process.env.HF_HUB_OFFLINE ?? "");
+  progress?.(`Verifying ${document.base_model} at ${document.revision}`);
+  const model = await prefetchBaseModel({
+    source: { repo: document.base_model, revision: document.revision },
+    config: parseLocalRunnerConfig({ artifactRoot: root }),
+    localOnly: offline,
+  });
+  if (!model.snapshot_path || model.snapshot_revision !== document.revision) {
+    throw new Error("Expected a verified checkpoint matching the compression spec.");
+  }
+  const { benchmarksDir } = await ensureBenchmarkDatasets({
+    suites: document.evaluation.suites,
+    calibration: !!document.distillation,
+    autoDownload: !offline, onProgress: progress,
+  });
+  const cmd = buildBundledPythonCommand("compress.py", [
+    "--base", model.snapshot_path, "--benchmarks-dir", benchmarksDir, "--output", root,
+  ]);
+  const logPath = join(root, "compression.log");
+  const result = await runLoggedProcess({
+    command: cmd.command, commandArgs: cmd.commandArgs, env, logPath, stage: "compression",
+    onLine: (line, stream) => { if (stream === "stdout") progress?.(line); },
+  });
+  if (result.exitCode !== 0) {
+    const tail = (await readFile(logPath, "utf8")).trim().split("\n").slice(-5).join("\n");
+    throw new Error(`Compression failed. See ${logPath}\n${tail}`);
+  }
+  const report_path = join(root, "report.json");
+  const variant = score.extend({ total: z.literal(8 * document.evaluation.examples_per_suite) });
+  const report = z.object({
+    combined: z.object({ bf16: variant, packed: variant, distilled: document.distillation ? variant : z.never().optional() }),
+    training: z.object({ teacher_bytes: z.number(), packed_bytes: z.number(), correction_bytes: z.number().optional() }),
+  }).parse(JSON.parse(await readFile(report_path, "utf8")));
+  return { spec, report_path, model_dir: join(root, "student"), ...report };
+}

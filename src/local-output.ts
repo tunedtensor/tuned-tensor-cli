@@ -164,6 +164,17 @@ function renderInit(value: Record<string, unknown>): void {
 }
 
 function renderValidate(value: Record<string, unknown>): void {
+  if (value.engine === "compression") {
+    printSuccess("Compression spec is valid");
+    printDetail([
+      ["Input", text(value.input_path)],
+      ["Base model", text(value.base_model)],
+      ["Quantization", text(value.quantization)],
+      ["Distillation", text(value.distillation)],
+      ["Questions", String(value.questions)],
+    ]);
+    return;
+  }
   printSuccess("Local behavior spec is valid");
   printDetail([
     ["Input", text(value.input_path)],

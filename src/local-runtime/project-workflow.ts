@@ -1,3 +1,5 @@
+import { compressionSpecSchema, isCompressionSpec } from "./compression-spec.js";
+import { localRuntimePackageRoot } from "./package-root.js";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -98,3 +100,33 @@ export async function loadProject(path: string, options: ProjectOptions & { conf
   const source = await readFile(path);
   return resolveProject(path, source, { ...options, legacy: input => readLegacyConfig(path, options.config, input) });
 }
+
+// Foreground runs accept a local file or a named spec shipped in the package.
+// Resolve one immutable copy for planning, validation and execution.
+export function foregroundSpecPath(spec: string): string {
+  return spec === "builtin:qwen35-4b-int4"
+    ? join(localRuntimePackageRoot(import.meta.url), "examples/single-spec/compression/tunedtensor.json")
+    : resolve(spec);
+}
+
+export async function loadForegroundProject(path: string, options: ProjectOptions & {
+  config?: string; warn?: (message: string) => void; resume?: string;
+} = {}) {
+  const source = await readFile(path);
+  const raw: unknown = JSON.parse(source.toString("utf8"));
+  if (!isCompressionSpec(raw)) {
+    return resolveProject(path, source, { ...options, legacy: input => readLegacyConfig(path, options.config, input) });
+  }
+  const document = compressionSpecSchema.parse(raw);
+  if (options.requested !== undefined || options.resume || options.selection?.only || options.selection?.skip
+      || localConfigPath(options.config, path)) {
+    throw new Error("Compression runs the full local spec. Separate recipes, runner configs, resume and step selection are unsupported.");
+  }
+  const spec = { path, sha256: specHash(source), engine: document.engine };
+  const steps = ["prefetch", "quantize", ...(document.distillation ? ["distill"] : []), "benchmark", "compare"]
+    .map(id => ({ id, uses: id, target: "local", transfers: [] }));
+  const plan = { ...document, spec, steps };
+  return { compression: true as const, plan, document, source, spec };
+}
+
+export type CompressionProject = Extract<Awaited<ReturnType<typeof loadForegroundProject>>, { compression: true }>;

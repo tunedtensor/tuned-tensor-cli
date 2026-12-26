@@ -165,6 +165,8 @@ export interface EnsureBenchmarkDatasetsOptions {
   benchmarksDir?: string;
   cwd?: string;
   autoDownload?: boolean;
+  /** Compression calibration data is separate from the scored suites. */
+  calibration?: boolean;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   onProgress?: (message: string) => void;
@@ -198,6 +200,14 @@ export async function ensureBenchmarkDatasets(
     if (source && !requiredSources.has(source.relativePath)) {
       requiredSources.set(source.relativePath, source);
     }
+  }
+
+  if (options.calibration) {
+    const relativePath = "harmless_alpaca/train.jsonl";
+    requiredSources.set(relativePath, {
+      id: "harmless_alpaca", relativePath, repo: "mlabonne/harmless_alpaca",
+      config: "default", split: "train",
+    });
   }
 
   const downloaded: string[] = [];

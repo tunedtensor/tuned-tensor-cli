@@ -1,0 +1,50 @@
+{
+  "comparison": "pilot",
+  "variants": {
+    "bf16": {
+      "n": 1000,
+      "two_b": 617,
+      "four_b": 777,
+      "newly_correct": 251,
+      "newly_wrong": 91,
+      "delta_points": 16.0,
+      "mcnemar_p": 0.0
+    },
+    "packed": {
+      "n": 1000,
+      "two_b": 612,
+      "four_b": 767,
+      "newly_correct": 249,
+      "newly_wrong": 94,
+      "delta_points": 15.5,
+      "mcnemar_p": 0.0
+    },
+    "distilled": {
+      "n": 1000,
+      "two_b": 601,
+      "four_b": 774,
+      "newly_correct": 256,
+      "newly_wrong": 83,
+      "delta_points": 17.3,
+      "mcnemar_p": 0.0
+    },
+    "ternary-packed": {
+      "n": 1000,
+      "two_b": 361,
+      "four_b": 688,
+      "newly_correct": 397,
+      "newly_wrong": 70,
+      "delta_points": 32.7,
+      "mcnemar_p": 0.0
+    },
+    "ternary-distilled": {
+      "n": 1000,
+      "two_b": 396,
+      "four_b": 718,
+      "newly_correct": 400,
+      "newly_wrong": 78,
+      "delta_points": 32.2,
+      "mcnemar_p": 0.0
+    }
+  }
+}

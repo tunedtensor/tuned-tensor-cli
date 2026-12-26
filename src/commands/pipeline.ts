@@ -1,3 +1,4 @@
+import { runCompressionPipeline } from "../local-runtime/compression-runner.js";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { Command } from "commander";
@@ -32,7 +33,7 @@ import {
   type LocalRunInput,
 } from "../local-runtime/local-project.js";
 import { runLocalPipeline, type LocalPipeline } from "../local-runtime/orchestrator.js";
-import { loadProject, projectPlan, resolveProjectConfig } from "../local-runtime/project-workflow.js";
+import { foregroundSpecPath, loadForegroundProject, projectPlan, resolveProjectConfig, type CompressionProject } from "../local-runtime/project-workflow.js";
 import { migrateProjectWorkflow } from "../local-runtime/project-migration.js";
 import { runFoundationPipeline } from "../local-runtime/foundation-runner.js";
 import { runDecisionPipeline } from "../local-runtime/decision-runner.js";
@@ -75,12 +76,12 @@ function pipelineFromSpec(input: Extract<LocalRunInput, { kind: "foundation-spec
   return pipelineFromFoundationHyperparameters(input.spec.name, input.spec.foundation);
 }
 
-async function resolvePipelineDocument(options: { file?: string; spec: string; config?: string; only?: string; skip?: string }, specRequired: boolean) {
-  const specPath = resolve(options.spec);
+async function resolvePipelineDocument(options: { file?: string; spec: string; config?: string; resume?: string; only?: string; skip?: string }, specRequired: boolean) {
+  const specPath = foregroundSpecPath(options.spec);
   const requested = options.file ? loadPipelineFile(options.file) : undefined;
   const selection = { only: parseList(options.only), skip: parseList(options.skip) };
   if (existsSync(specPath)) {
-    return loadProject(specPath, { requested, selection, config: options.config, warn: printPipelineWarning, allowRequest: true });
+    return loadForegroundProject(specPath, { requested, selection, resume: options.resume, config: options.config, warn: printPipelineWarning, allowRequest: true });
   }
   if (specRequired) throw new Error(`Behavior spec not found: ${options.spec}.`);
   if (requested === undefined) throw new Error(`Behavior spec not found: ${options.spec}. Create tunedtensor.json or pass an explicit --file for a recipe-only preview.`);
@@ -151,6 +152,16 @@ function printDecisionSummary(result: Awaited<ReturnType<typeof runDecisionPipel
   printSuccess(`Decision pipeline completed. Report: ${result.report_path}`);
 }
 
+function outputCompressionPlan(plan: CompressionProject["plan"], dryRun = false) {
+  if (isJsonMode()) return printJson({ ...plan, ...(dryRun ? { dry_run: true } : {}) });
+  if (dryRun) console.log("Dry run only. No downloads or GPU work.");
+  console.log(`Local CUDA compression: ${plan.base_model} @ ${plan.revision} (${plan.quantization})`);
+  const kd = plan.distillation;
+  if (kd) console.log(`Distillation: ${kd.steps} steps, rank ${kd.rank}, learning rate ${kd.learning_rate}, ${kd.dataset}`);
+  console.log(`Benchmark: ${8 * plan.evaluation.examples_per_suite} questions across two disjoint samples`);
+  console.log(plan.steps.map(step => step.id).join(" → "));
+}
+
 export function registerPipelineCommands(parent: Command): void {
   const pipeline = parent.command("pipeline").description("Plan, run and monitor training");
 
@@ -215,7 +226,12 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--spec <path>", "Local behavior spec to validate and plan against", DEFAULT_SPEC_FILE)
     .action(async (options: { file?: string; spec: string }, command: Command) => {
       try {
-        const { document, input, spec, config } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+        const project = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+        if ("compression" in project) {
+          if (isJsonMode()) return printJson({ valid: true, scope: "project", errors: [], spec: project.spec, host_warnings: [] });
+          return printSuccess("Compression pipeline is valid.");
+        }
+        const { document, input, spec, config } = project;
         const host_warnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
         if (isJsonMode()) {
           return printJson({ valid: true, scope: spec ? "project" : "recipe", errors: [], spec, host_warnings });
@@ -236,7 +252,9 @@ export function registerPipelineCommands(parent: Command): void {
     .option("--only <ids>", "Comma-separated step IDs to include")
     .option("--skip <ids>", "Comma-separated step IDs to omit")
     .action(async (options: { file?: string; spec: string; only?: string; skip?: string }, command: Command) => {
-      const { document, input, spec, config, plan } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+      const project = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+      if ("compression" in project) return outputCompressionPlan(project.plan);
+      const { document, input, spec, config, plan } = project;
       outputPlan({ ...plan, ...(spec ? { spec } : {}) }, config.gpu ? [] : await hostWarningsForPipeline(document, input));
     });
 
@@ -244,9 +262,9 @@ export function registerPipelineCommands(parent: Command): void {
     .description("Run training or preview it with --dry-run")
     .option("--dry-run", "Resolve and display only; never execute or transfer")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
-    .option("--spec <path>", "Local behavior spec", DEFAULT_SPEC_FILE)
+    .option("--spec <path>", "Local spec or builtin:qwen35-4b-int4", DEFAULT_SPEC_FILE)
     .option("--config <path>", "Local runtime config")
-    .option("--output <path>", "Foundation or decision run directory (must not already exist)")
+    .option("--output <path>", "Foundation, decision or compression run directory (must not already exist)")
     .option("--resume <path>", "Resume a foundation or adapter run directory")
     .option("--only <ids>", "Comma-separated step IDs to include")
     .option("--skip <ids>", "Comma-separated step IDs to omit")
@@ -256,7 +274,22 @@ export function registerPipelineCommands(parent: Command): void {
       if (options.output && options.resume) {
         throw new Error("--output and --resume are mutually exclusive.");
       }
-      const { document, input, spec, config, plan } = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+      const project = await resolvePipelineDocument(options, command.getOptionValueSource("spec") !== "default");
+      if ("compression" in project) {
+        if (options.dryRun) return outputCompressionPlan(project.plan, true);
+        const result = await runCompressionPipeline(project, options.output, options.quiet ? undefined : line => console.error(line));
+        if (isJsonMode()) return printJson(result);
+        for (const [name, score] of Object.entries(result.combined)) {
+          if (score) console.log(`${name}: ${score.correct}/${score.total} (${score.accuracy_pct}%), ${score.retained_pct}% retained, ${score.pilot_pass ? "pass" : "below target"}`);
+        }
+        const { teacher_bytes, packed_bytes, correction_bytes = 0 } = result.training;
+        const gb = (bytes: number) => (bytes / 1e9).toFixed(3);
+        console.log(`Text weights: ${gb(teacher_bytes)} GB → ${gb(packed_bytes + correction_bytes)} GB on disk (BF16 reload)`);
+        console.log(`Student: ${result.model_dir}`);
+        printSuccess(`Compression completed. Report: ${result.report_path}`);
+        return;
+      }
+      const { document, input, spec, config, plan } = project;
       const hostWarnings = config.gpu ? [] : await hostWarningsForPipeline(document, input);
       if (options.dryRun || config.dryRun) {
         if (isJsonMode()) {
