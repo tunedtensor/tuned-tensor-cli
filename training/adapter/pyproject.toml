@@ -22,6 +22,13 @@ url = "https://download.pytorch.org/whl/cu130"
 explicit = true
 
 [dependency-groups]
+muse-eval = [
+    "absl-py==2.5.1",
+    "immutabledict==4.3.1",
+    "langdetect==1.0.9",
+    "nltk==3.10.4",
+    "pyarrow==27.0.0",
+]
 gguf = [
     "protobuf>=7.37.0",
     "requests>=2.34.2",

@@ -204,11 +204,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("base", "benchmarks-dir", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--muse-512", action="store_true")
+    parser.add_argument("--fetch-eval", action="store_true")
     args = parser.parse_args()
     spec = json.loads((args.output / "tunedtensor.json").read_text(encoding="utf-8"))
     kd = spec["distillation"]
     args.folder = args.output / "student"
-    args.ternary = spec["quantization"] == "int4-ternary-up"
+    muse = spec["base_model"] == "meta-models/Muse-Glimmer-1.5-30B"
+    if spec["quantization"] not in ("int4", "int4-ternary-up") or (muse and (kd or spec["quantization"] != "int4")):
+        raise ValueError("Unsupported compression for this model")
+    args.ternary = spec["quantization"] != "int4"
     args.steps = kd["steps"] if kd else 0
     if kd:
         args.rank, args.lr = kd["rank"], kd["learning_rate"]
@@ -227,20 +232,33 @@ def main():
         if calibration:
             prompts = rows
     evaluation = spec["evaluation"]
+    if args.muse_512 != bool(evaluation.get("generated")) or (args.muse_512 and not muse):
+        raise ValueError("Generated evaluation must match the Muse spec")
+    args.generated = None
+    if args.muse_512:
+        import muse_eval
+        args.generated = muse_eval.prepare(args.benchmarks_dir / "muse-512", args.fetch_eval)
     first, second = samples(args.benchmarks_dir, evaluation["examples_per_suite"], evaluation["seeds"])
-    training = train(args, prompts)
-    (args.folder / "training.json").write_text(json.dumps(training, indent=2) + "\n")
-    primary, holdout = {}, {}
-    for variant in (["bf16", "packed", "distilled"] if kd else ["bf16", "packed"]):
-        gc.collect()
-        torch.cuda.empty_cache()
-        evaluate(args, variant, [(primary, first, 16), (holdout, second, 32)])
+    if muse:
+        from muse_compression import run
+        training, primary, holdout = run(args, spec, first, second, digest)
+    else:
+        training = train(args, prompts)
+        (args.folder / "training.json").write_text(json.dumps(training, indent=2) + "\n")
+        primary, holdout = {}, {}
+        for variant in (["bf16", "packed", "distilled"] if kd else ["bf16", "packed"]):
+            gc.collect()
+            torch.cuda.empty_cache()
+            evaluate(args, variant, [(primary, first, 16), (holdout, second, 32)])
+    training["bundle_bytes"] = sum(f.stat().st_size for f in args.folder.rglob("*") if f.is_file())
     report = {
         "spec": spec, "inputs_sha256": inputs, "device": torch.cuda.get_device_name(),
         "training": training, "primary": primary, "holdout": holdout,
         "primary_scores": summarize(primary), "holdout_scores": summarize(holdout),
         "combined": summarize(combined_reports(primary, holdout)),
     }
+    if args.generated:
+        report["generated"] = args.generated.summary()
     with (args.output / "report.json").open("x", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2)
         handle.write("\n")

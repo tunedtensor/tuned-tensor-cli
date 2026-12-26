@@ -257,7 +257,15 @@ def verify_blob(path: Path) -> bool:
 def verify_blob_digest(path: Path) -> tuple[bool, str]:
     """Like verify_blob, also returning the file's SHA-256 from the same read."""
     blob = path.resolve()
+    # New Hub caches may link a repository blob to a shared object whose
+    # internal ID is not a content digest. Check the repository ETag.
     expected = blob.name.lower()
+    if path.is_symlink():
+        target = path.parent / path.readlink()
+        if target.parent.name == "blobs" and target.is_symlink():
+            etag = target.name.lower()
+            if len(etag) in (40, 64) and all(c in "0123456789abcdef" for c in etag):
+                expected = etag
     sha256 = hashlib.sha256()
     git_sha1 = hashlib.sha1(f"blob {blob.stat().st_size}\0".encode())
     with blob.open("rb") as source:
