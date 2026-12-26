@@ -103,6 +103,7 @@ export async function loadProject(path: string, options: ProjectOptions & { conf
 
 const compressionExamples = new Map([
   ["builtin:qwen35-4b-int4", "tunedtensor.json"],
+  ["builtin:muse15-30b-gguf", "muse-glimmer-1.5-gguf/tunedtensor.json"],
   ["builtin:muse15-30b-int4", "muse-glimmer-1.5/tunedtensor.json"],
 
 ]);

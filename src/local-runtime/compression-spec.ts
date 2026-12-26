@@ -12,7 +12,7 @@ export const compressionSpecSchema = z.strictObject({
   name: z.string().trim().min(1).max(128),
   base_model: z.enum(["Qwen/Qwen3.5-2B", "Qwen/Qwen3.5-4B", MUSE]),
   revision: z.string().regex(/^[0-9a-f]{40}$/),
-  quantization: z.enum(["int4", "int4-ternary-up"]),
+  quantization: z.enum(["int4", "int4-ternary-up", "q4_k_m"]),
   distillation: z.strictObject({
     dataset: z.literal("mlabonne/harmless_alpaca"),
     rank: z.number().int().min(1).max(32),
@@ -29,8 +29,10 @@ export const compressionSpecSchema = z.strictObject({
   path: ["evaluation", "generated"], message: "The generated test requires Muse Glimmer 1.5.",
 }).refine(spec => spec.revision === (spec.base_model === MUSE ? MUSE_REVISION : defaultBaseModelRevision(spec.base_model)), {
   path: ["revision"], message: "Compression requires the pinned revision for this base model.",
-}).refine(spec => spec.base_model !== MUSE || (spec.quantization === "int4" && spec.distillation === null), {
-  message: "Muse Glimmer 1.5 requires INT4 with distillation set to null.",
+}).refine(spec => spec.quantization !== "q4_k_m" || spec.base_model === MUSE, {
+  message: "Q4_K_M compression requires Muse Glimmer 1.5.",
+}).refine(spec => spec.base_model !== MUSE || (spec.quantization !== "int4-ternary-up" && spec.distillation === null), {
+  message: "Muse Glimmer 1.5 requires INT4 or Q4_K_M with distillation set to null.",
 });
 
 export type CompressionSpec = z.infer<typeof compressionSpecSchema>;

@@ -211,9 +211,10 @@ def main():
     kd = spec["distillation"]
     args.folder = args.output / "student"
     muse = spec["base_model"] == "meta-models/Muse-Glimmer-1.5-30B"
-    if spec["quantization"] not in ("int4", "int4-ternary-up") or (muse and (kd or spec["quantization"] != "int4")):
+    formats = ("int4", "q4_k_m") if muse else ("int4", "int4-ternary-up")
+    if spec["quantization"] not in formats or (muse and kd):
         raise ValueError("Unsupported compression for this model")
-    args.ternary = spec["quantization"] != "int4"
+    args.ternary = spec["quantization"] == "int4-ternary-up"
     args.steps = kd["steps"] if kd else 0
     if kd:
         args.rank, args.lr = kd["rank"], kd["learning_rate"]

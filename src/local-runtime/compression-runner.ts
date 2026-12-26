@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { quantizeModel } from "./quantize.js";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import { ensureBenchmarkDatasets } from "./benchmark-datasets.js";
 import { offlineExportEnvironment } from "./huggingface-cache.js";
@@ -20,6 +22,12 @@ export async function runCompressionPipeline(
   progress?: (line: string) => void,
 ) {
   const { document, source, spec } = project;
+  const gguf = document.quantization === "q4_k_m";
+  const llama = process.env.TT_LLAMA_CPP;
+  if (gguf && (process.platform !== "linux" || !llama || !isAbsolute(llama)
+    || !["llama-quantize", "llama-completion", "llama-server"].every(name => existsSync(join(llama, "build/bin", name))))) {
+    throw new Error("The Muse GGUF recipe requires Linux and TT_LLAMA_CPP pointing to a trusted llama.cpp checkout with llama-quantize, llama-completion and llama-server built in build/bin.");
+  }
   const root = resolve(output ?? join(".tuned-tensor", "compression-runs", randomUUID()));
   await mkdir(dirname(root), { recursive: true });
   await mkdir(root, { mode: 0o700 });
@@ -53,6 +61,11 @@ export async function runCompressionPipeline(
     calibration: !!document.distillation,
     autoDownload: !offline, onProgress: progress,
   });
+  if (gguf) {
+    progress?.("Exporting a standalone Q4_K_M GGUF with llama.cpp");
+    await quantizeModel(model.snapshot_path, { output: join(root, "student"), format: "q4_k_m" });
+    env.TT_LLAMA_CPP = llama;
+  }
   const cmd = buildBundledPythonCommand("compress.py", [
     ...(document.evaluation.generated ? ["--muse-512", ...(offline ? [] : ["--fetch-eval"])] : []),
     "--base", model.snapshot_path, "--benchmarks-dir", benchmarksDir, "--output", root,

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-26
+
+### Added
+
+- Run `tt pipeline run --spec builtin:muse15-30b-gguf` to export a
+  standalone Q4_K_M GGUF and compare its output in llama.cpp with the
+  BF16 original on 2,000 multiple-choice questions and 512 generated answers.
+- Embed a text-only chat template compatible with llama.cpp when exporting
+  Muse Glimmer 1.5 30B. See the [recipe](examples/single-spec/compression/muse-glimmer-1.5-gguf/README.md)
+  for setup and usage.
+
 ## [0.37.0] - 2026-12-26
 
 ### Added
