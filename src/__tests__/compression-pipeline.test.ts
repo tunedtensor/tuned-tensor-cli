@@ -110,6 +110,18 @@ describe("compression spec", () => {
 });
 
 describe("Muse Glimmer 1.5 compression", () => {
+  it("plans a standalone Q4_K_M export only for the pinned Muse model", async () => {
+    const run = await loadForegroundProject(foregroundSpecPath("builtin:muse15-30b-gguf"));
+    if (!("compression" in run)) throw new Error("expected compression");
+    expect(run.document).toMatchObject({
+      quantization: "q4_k_m", distillation: null, evaluation: { generated: "muse-512" },
+    });
+    await writeFile(file, JSON.stringify({ ...original, quantization: "q4_k_m", distillation: null }));
+    await expect(loadForegroundProject(file)).rejects.toThrow();
+    await writeFile(file, JSON.stringify({ ...run.document, distillation: original.distillation }));
+    await expect(loadForegroundProject(file)).rejects.toThrow();
+  });
+
   it("pins the text compression example without certifying unrelated training workflows", async () => {
     const path = foregroundSpecPath("builtin:muse15-30b-int4");
     const run = await loadForegroundProject(path);

@@ -206,17 +206,30 @@ def evaluate_generation(args, model, tok, guard, variant):
 
 
 def run(args, spec, first, second, digest):
-    if spec["revision"] != REVISION or spec["quantization"] != "int4" or spec["distillation"] is not None:
-        raise ValueError("Expected pinned Muse Glimmer 1.5 INT4 spec without distillation")
+    if spec["revision"] != REVISION or spec["quantization"] not in ("int4", "q4_k_m") or spec["distillation"] is not None:
+        raise ValueError("Expected pinned Muse Glimmer 1.5 compression spec without distillation")
+    gguf = spec["quantization"] == "q4_k_m"
     guard = memory_guard()
     primary, holdout = {}, {}
     for variant, folder in (("bf16", args.base), ("packed", args.folder)):
+        if gguf and variant == "packed":
+            import muse_gguf
+            result = muse_gguf.evaluate(args, tok, first, second, digest)
+            primary[variant], holdout[variant] = result["primary"], result["holdout"]
+            continue
         tok = tokenizer(folder)
         if variant == "bf16":
             model = load_teacher(folder, guard)
-            stats = export(model, tok, args.folder, guard)
-            stats.update(steps=0, ternary=False)
-            (args.folder / "training.json").write_text(json.dumps(stats, indent=2) + "\n")
+            if gguf:
+                stats = {
+                    "teacher_bytes": sum(t.nbytes for t in model.parameters()),
+                    "packed_bytes": (args.folder / "model.gguf").stat().st_size,
+                    "steps": 0, "runtime": "llama.cpp",
+                }
+            else:
+                stats = export(model, tok, args.folder, guard)
+                stats.update(steps=0, ternary=False)
+                (args.folder / "training.json").write_text(json.dumps(stats, indent=2) + "\n")
         else:
             model = load_student(folder, guard)
         result = evaluate(model, tok, variant, first, second, guard, digest, args.output)

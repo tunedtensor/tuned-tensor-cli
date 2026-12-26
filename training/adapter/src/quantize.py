@@ -97,6 +97,43 @@ def merge_adapter(adapter, base, destination):
     return base
 
 
+def muse_text_source(source, tmp):
+    """Keep Meta's low-reasoning text prompt, omitting tool syntax unsupported by llama.cpp."""
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(source, local_files_only=True, trust_remote_code=False)
+    marker = "TT_SYSTEM_INSERTION_POINT"
+    example = tokenizer.apply_chat_template(
+        [{"role": "system", "content": marker}, {"role": "user", "content": "test"}],
+        tokenize=False, reasoning_effort="low", current_date=None, add_generation_prompt=True,
+    )
+    prefix, rest = example.split(marker + "\n\n")
+    suffix, _ = rest.split("<|start|>user<|message|>test<|eot|><|start|>assistant")
+    if not prefix.startswith(tokenizer.bos_token) or not suffix.endswith("<|eot|>"):
+        raise ValueError("Unexpected Muse chat template")
+    template = (
+        "{{ bos_token }}" + prefix.removeprefix(tokenizer.bos_token)
+        + "{% if messages and messages[0]['role'] in ['system', 'developer'] %}"
+        + "{{ messages[0]['content'] }}\n\n{% endif %}" + suffix
+        + "{% for m in messages %}{% if m['role'] == 'user' %}"
+        + "<|start|>user<|message|>{{ m['content'] }}<|eot|>"
+        + "{% elif m['role'] == 'assistant' %}"
+        + "<|start|>assistant to=user<|message|>{{ m['content'] }}<|eot|>"
+        + "{% elif not loop.first or m['role'] not in ['system', 'developer'] %}"
+        + "{{ raise_exception('Expected text chat messages') }}{% endif %}{% endfor %}"
+        + "{% if add_generation_prompt %}<|start|>assistant to=user<|message|>{% endif %}"
+    )
+    folder = Path(tmp) / "Muse-Glimmer-1.5-30B"
+    folder.mkdir()
+    for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "generation_config.json",
+                 "model.safetensors.index.json"):
+        (folder / name).symlink_to((source / name).resolve(strict=True))
+    for path in source.glob("model*.safetensors"):
+        (folder / path.name).symlink_to(path.resolve(strict=True))
+    (folder / "chat_template.jinja").write_text(template, encoding="utf-8")
+    return folder
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
@@ -129,6 +166,8 @@ def main():
         # Transformers saves the Qwen3.5 language model without its optional
         # speculative head but leaves the extra layer count in its config.
         config = read_config(model / "config.json")
+        if config.get("model_type") == "muse_glimmer" and config.get("text_config", {}).get("num_hidden_layers") == 52:
+            model = muse_text_source(model, tmp)
         flags = ["--no-nextn"] if config.get("model_type") in ("qwen3_5_text", "qwen3_5_moe_text") else []
         subprocess.run([sys.executable, converter, model, "--outfile", intermediate, "--outtype", "auto", *flags], check=True)
         subprocess.run([binary, intermediate, final, args.format.upper()], check=True)

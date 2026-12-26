@@ -263,7 +263,7 @@ export function registerPipelineCommands(parent: Command): void {
     .description("Run training or preview it with --dry-run")
     .option("--dry-run", "Resolve and display only; never execute or transfer")
     .option("-f, --file <path>", "Explicit pipeline recipe (default: derive from behavior spec)")
-    .option("--spec <path>", "Local spec, builtin:qwen35-4b-int4 or builtin:muse15-30b-int4", DEFAULT_SPEC_FILE)
+    .option("--spec <path>", "Local spec or built-in recipe such as builtin:muse15-30b-gguf", DEFAULT_SPEC_FILE)
     .option("--config <path>", "Local runtime config")
     .option("--output <path>", "Foundation, decision or compression run directory (must not already exist)")
     .option("--resume <path>", "Resume a foundation or adapter run directory")
@@ -293,7 +293,8 @@ export function registerPipelineCommands(parent: Command): void {
         if (result.training.bundle_bytes !== undefined) {
           console.log(`Student folder: ${gb(result.training.bundle_bytes)} GB including tokenizer and configuration`);
         }
-        console.log(`Text weights: ${gb(teacher_bytes)} GB → ${gb(packed_bytes + correction_bytes)} GB on disk (BF16 reload)`);
+        const runtime = project.document.quantization === "q4_k_m" ? "llama.cpp GGUF" : "BF16 reload";
+        console.log(`Text weights: ${gb(teacher_bytes)} GB → ${gb(packed_bytes + correction_bytes)} GB on disk (${runtime})`);
         console.log(`Student: ${result.model_dir}`);
         printSuccess(`Compression completed. Report: ${result.report_path}`);
         return;
