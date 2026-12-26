@@ -25,6 +25,7 @@ type BundledPythonEntrypoint =
   | "env_rl.py"
   | "benchmark.py"
   | "compress.py"
+  | "muse_reply.py"
   | "evaluate.py"
   | "prefetch.py"
   | "prefetch_dataset.py"

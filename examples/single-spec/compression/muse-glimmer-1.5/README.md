@@ -7,7 +7,7 @@ On an NVIDIA DGX Spark, the text weights went from 55.71 GB in BF16 to 15.67 GB 
 Use Node.js 22.19 or later, uv and a BF16-capable NVIDIA GPU. We tested this on a 128 GB DGX Spark. Allow room for the full source checkpoint (about 60 GB), the output, Python dependencies and benchmark data. The first run needs an internet connection. Choose a new output directory.
 
 ```sh
-npm install -g @tuned-tensor/cli@0.37.0
+npm install -g @tuned-tensor/cli@0.38.0
 tt pipeline run --spec builtin:muse15-30b-int4 --dry-run
 tt pipeline run --spec builtin:muse15-30b-int4 --output ./muse-int4
 ```
@@ -21,11 +21,14 @@ TT verifies the pinned checkpoint, writes the text weights to `muse-int4/student
 
 These are results on fixed samples. Individual tasks vary. For example, WinoGrande fell from 380 to 364 correct out of 500. The full task breakdown is in the [community spec](https://github.com/tunedtensor/community-specs/tree/main/specs/muse15-30b-int4).
 
-## Try a prompt
+## Run with packed weights
+
+On Linux with a BF16-capable NVIDIA GPU, use TT 0.38.0 or later.
 
 ```sh
-TT_ROOT="$(npm root -g)/@tuned-tensor/cli"
-UV_PROJECT_ENVIRONMENT="$HOME/.cache/tt-muse-reply" uv run --frozen --project "$TT_ROOT/training/adapter" python "$TT_ROOT/scripts/spark-kd/reply.py" ./muse-int4/student 'What is 2 + 2?'
+tt models reply ./muse-int4/student --prompt "What is 2 + 2?" --max-tokens 32
 ```
 
-TT reconstructs the weights in BF16 for inference. The file size tells you how much disk space the weights use. You still need enough memory for the BF16 model and inference buffers. This custom format requires the TT loader.
+You can also pass a local directory downloaded from Hugging Face. TT reads the packed matrices directly. Triton compiles the GPU kernels on first use. The command returns the answer and two memory measurements. `model_tensor_bytes` counts the model's parameters and buffers. `peak_torch_cuda_bytes` measures peak CUDA allocations tracked by PyTorch in the worker. Total system memory use will be higher and longer contexts need more space.
+
+The compression benchmark above reloads the INT4 weights into BF16 so the comparison keeps the original inference code fixed. Packed inference uses a different reduction order and can produce different answers. Both paths read the same TT checkpoint.
