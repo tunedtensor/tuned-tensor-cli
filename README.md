@@ -1,8 +1,13 @@
 # <img src="https://tunedtensor.com/tt-192.png" width="36" height="36" alt=""> Tuned Tensor (TT)
 
-Train a small model for your own tasks, on hardware you control. TT is an
-open-source CLI that turns a single JSON spec into a training and evaluation
-pipeline. No TT account required.
+TT is an open-source CLI for training small models on your own hardware.
+
+If you route support tickets by hand, you already have training data.
+Use past tickets to teach a model how your team routes them. TT sets some
+tickets aside so you can see whether training improved accuracy.
+
+You keep the model and the JSON spec that describes how to train it.
+When your rules change, edit the spec and rerun the pipeline on your laptop.
 
 ## Install
 
